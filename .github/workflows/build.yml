@@ -1,0 +1,56 @@
+# Compila en cada push y arma el instalador.
+# Al subir un tag "vX.Y.Z" publica un release en GitHub con SimpleMatrix-Setup.exe.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Revisar que el tag coincida con Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = ./build.ps1 -SoloVersion
+          if ("v$v" -ne "${{ github.ref_name }}") {
+            throw "El tag ${{ github.ref_name }} no coincide con la versión de Cargo.toml ($v)"
+          }
+
+      - name: Tests
+        run: cargo test --release
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Compilar e instalador
+        shell: pwsh
+        run: ./build.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SimpleMatrix-Setup
+          path: dist/SimpleMatrix-Setup.exe
+
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/SimpleMatrix-Setup.exe `
+            --title "Simple Matrix ${{ github.ref_name }}" --generate-notes

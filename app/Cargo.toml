@@ -1,0 +1,13 @@
+[package]
+name = "simple-matrix-app"
+version.workspace = true
+edition = "2021"
+
+[[bin]]
+name = "SimpleMatrix"
+path = "src/main.rs"
+
+[dependencies]
+common = { path = "../common" }
+windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Graphics_Gdi"] }
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }

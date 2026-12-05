@@ -1,0 +1,69 @@
+# Simple Matrix
+
+Driver ASIO + aplicación para juntar una interfaz de audio con dispositivos de Windows
+(micrófonos USB, sonido de la PC, aplicaciones, cables virtuales) en cualquier DAW.
+
+## Descargar
+
+**[SimpleMatrix-Setup.exe (última versión)](https://github.com/Buronn/simple-matrix/releases/latest/download/SimpleMatrix-Setup.exe)**
+· [todas las versiones](https://github.com/Buronn/simple-matrix/releases)
+
+Instrucciones para usuarios: `LEEME.txt` (se instala junto al programa). Windows puede mostrar
+un aviso de SmartScreen porque el instalador no tiene firma digital: "Más información" >
+"Ejecutar de todas formas".
+
+## Estructura
+
+| Carpeta | Qué es |
+|---|---|
+| `common/` | Configuración, memoria compartida app↔driver, ASIO, dispositivos y aplicaciones de Windows |
+| `driver/` | `simple_matrix.dll`: driver ASIO (objeto COM) que carga el DAW |
+| `app/` | `SimpleMatrix.exe`: ventana de configuración (egui) |
+| `installer/` | Script de Inno Setup |
+| `build.ps1` | Compila todo y arma el instalador con la versión de `Cargo.toml` |
+| `.github/workflows/` | Pipeline: build en cada push, release al subir un tag `vX.Y.Z` |
+
+## Compilar
+
+Necesitas Rust (toolchain MSVC) e [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+
+```powershell
+.\build.ps1             # cargo build --release + instalador
+cargo test --release    # simulación de deriva de reloj
+```
+
+Resultado: `dist\SimpleMatrix-Setup.exe`. El runtime de C va enlazado estático
+(`.cargo/config.toml`), así que no hace falta instalar Visual C++ Redistributable.
+
+## Versiones
+
+La versión está en un solo lugar: `[workspace.package] version` de `Cargo.toml`. De ahí la toman
+la ventana (arriba, junto al título), el instalador y la lista de programas de Windows.
+
+Para sacar una versión nueva:
+
+```bash
+# 1. Cambia la versión en Cargo.toml (por ejemplo 1.2.0) y haz commit
+git commit -am "Versión 1.2.0"
+# 2. Crea el tag y súbelo
+git tag v1.2.0
+git push origin main v1.2.0
+```
+
+GitHub Actions (`.github/workflows/build.yml`) compila, corre los tests, arma el instalador y
+publica el release `v1.2.0` con `SimpleMatrix-Setup.exe`. Si el tag no coincide con la versión
+de `Cargo.toml`, falla a propósito. En cada push a `main` también compila y deja el instalador
+como artefacto del workflow, sin publicar release.
+
+## Cómo funciona
+
+- **Modo ASIO:** el driver abre el ASIO real de la interfaz y corre dentro de su callback:
+  las muestras de la interfaz llegan al DAW sin buffers extra.
+- **Modo Windows:** para interfaces sin ASIO; un reloj interno marca el ritmo (~20-30 ms extra).
+- **Aplicaciones:** captura por proceso de Windows 10 2004+ (`AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`),
+  incluyendo los procesos hijos (Chrome, Opera...).
+- Los dispositivos de Windows (WASAPI compartido) van por buffers circulares con corrección
+  de deriva de reloj (~10 ms).
+- La app y el driver se comunican por memoria compartida (`Local\SimpleMatrix_v1`):
+  medidores, volumen/mute en vivo y "Aplicar en el DAW" (`kAsioResetRequest`).
+- Configuración: `%APPDATA%\SimpleMatrix\config.toml`. Log: `%APPDATA%\SimpleMatrix\log.txt`.

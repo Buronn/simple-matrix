@@ -1,0 +1,50 @@
+﻿SIMPLE MATRIX
+=============
+
+Simple Matrix junta tu interfaz de audio con los sonidos de Windows
+(micrófonos USB, el sonido de la PC, cables virtuales) en un solo
+driver ASIO para tu DAW (REAPER, Studio One, Cubase, Ableton, etc.).
+
+CÓMO USARLO
+-----------
+1. Abre "Simple Matrix" (menú Inicio).
+2. En "1. Tu interfaz de audio" elige tu interfaz.
+   - Si tu interfaz no tiene driver ASIO, prueba con ASIO4ALL (gratis)
+     o elige "Usar un dispositivo de Windows" (agrega algo de latencia).
+3. En "2. Lo que entra al DAW" arma tus entradas:
+   - "Interfaz · Entrada 1": la guitarra o el micrófono de tu interfaz.
+   - "Sonido de la PC": todo lo que suena en Windows (YouTube, Spotify...).
+     Elige una salida de Windows que no uses (por ejemplo, la del monitor
+     o "Steam Streaming Speakers") y presiona "Usar como salida de Windows".
+   - "+ Compartir una aplicación": solo el sonido de UNA aplicación
+     (Chrome, Spotify, un juego...), con su ícono. Tú la sigues
+     escuchando normal; sirve para mandarla a Discord u OBS sin que
+     tus amigos se escuchen a sí mismos. Para dejar de compartirla,
+     usa Mute. (Necesita Windows 10 versión 2004 o más nuevo.)
+4. En "3. Lo que sale del DAW" elige a dónde va el audio (normalmente
+   "Interfaz · Salidas 1-2").
+5. En "4. Así lo configuras en tu DAW" elige tu DAW (REAPER, Studio
+   One u otro). Verás un dibujo de tus pistas y a qué salida va cada
+   una (haz clic en los botones para cambiarlo), y los pasos exactos
+   para dejar tu DAW configurado.
+
+- El volumen y el mute se aplican al instante.
+- Si cambias rutas o canales con el DAW abierto, aparece el botón
+  "Aplicar en el DAW".
+- Tu interfaz ASIO solo puede usarla un programa a la vez: cierra otros
+  programas que la usen (por ejemplo, VB-Audio Matrix o Voicemeeter).
+
+MICRÓFONO VIRTUAL (opcional)
+----------------------------
+Para mandar el audio del DAW a Discord, OBS, etc., instala VB-Cable
+(gratis, desde vb-audio.com). Luego, en "3. Lo que sale del DAW",
+agrega una salida estéreo hacia "CABLE Input", y en Discord u OBS
+elige "CABLE Output" como micrófono.
+
+SI ALGO NO SUENA
+----------------
+Revisa el aviso en la parte de arriba de la ventana, o el archivo
+%APPDATA%\SimpleMatrix\log.txt
+
+Windows puede mostrar un aviso de SmartScreen al instalar, porque el
+programa no tiene firma digital: "Más información" > "Ejecutar de todas formas".

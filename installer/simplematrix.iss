@@ -1,0 +1,55 @@
+﻿; Instalador de Simple Matrix (Inno Setup 6).
+; Compilar con build.ps1 (en la raiz del repo), que deja dist\SimpleMatrix-Setup.exe
+
+#define AppName "Simple Matrix"
+; La versión la pasa build.ps1 (sale de Cargo.toml): ISCC /DAppVer=1.2.3
+#ifndef AppVer
+  #define AppVer "0.0.0-dev"
+#endif
+#define CLSID "{{5E1A7C3B-9D24-4F6E-8B1A-2C7D3E9F4A10}"
+
+[Setup]
+AppId={{B7E2D4A1-6C3F-4E58-9A71-3D2F8C6E1B40}
+AppName={#AppName}
+AppVersion={#AppVer}
+AppPublisher={#AppName}
+DefaultDirName={autopf}\{#AppName}
+DisableProgramGroupPage=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=admin
+OutputDir=..\dist
+OutputBaseFilename=SimpleMatrix-Setup
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+UninstallDisplayIcon={app}\SimpleMatrix.exe
+UninstallDisplayName={#AppName}
+
+[Languages]
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[Files]
+Source: "..\target\release\SimpleMatrix.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\simple_matrix.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
+Source: "..\LEEME.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
+
+[Registry]
+; Objeto COM del driver
+Root: HKLM64; Subkey: "SOFTWARE\Classes\CLSID\{#CLSID}"; ValueType: string; ValueName: ""; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKLM64; Subkey: "SOFTWARE\Classes\CLSID\{#CLSID}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\simple_matrix.dll"
+Root: HKLM64; Subkey: "SOFTWARE\Classes\CLSID\{#CLSID}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
+; Registro ASIO (así lo ven los DAW)
+Root: HKLM64; Subkey: "SOFTWARE\ASIO\{#AppName}"; ValueType: string; ValueName: "CLSID"; ValueData: "{#CLSID}"; Flags: uninsdeletekey
+Root: HKLM64; Subkey: "SOFTWARE\ASIO\{#AppName}"; ValueType: string; ValueName: "Description"; ValueData: "{#AppName}"
+
+[Icons]
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\SimpleMatrix.exe"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\SimpleMatrix.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\SimpleMatrix.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
