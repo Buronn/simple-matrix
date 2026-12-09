@@ -4,7 +4,7 @@ members = ["common", "driver", "app"]
 
 # Versión de Simple Matrix: la única que hay que cambiar (ver README, "Versiones").
 [workspace.package]
-version = "1.4.1"
+version = "1.5.0"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -27,6 +27,7 @@ windows = { version = "0.58", features = [
     "Win32_System_Threading",
     "Win32_Devices_FunctionDiscovery",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Globalization",
 ] }
 
 [profile.release]

@@ -5,13 +5,15 @@ Simple Matrix junta tu interfaz de audio con los sonidos de Windows
 (micrófonos USB, el sonido de la PC, cables virtuales) en un solo
 driver ASIO para tu DAW (REAPER, Studio One, Cubase, Ableton, etc.).
 
+(English: see README.txt)
+
 CÓMO USARLO
 -----------
 1. Abre "Simple Matrix" (menú Inicio).
-2. En "1. Tu interfaz de audio" elige tu interfaz.
+2. En "1. Interfaz de audio" elige tu interfaz.
    - Si tu interfaz no tiene driver ASIO, prueba con ASIO4ALL (gratis)
      o elige "Usar un dispositivo de Windows" (agrega algo de latencia).
-3. En "2. Lo que entra al DAW" arma tus entradas:
+3. En "2. Entrada al DAW" arma tus entradas:
    - "Interfaz · Entrada 1": la guitarra o el micrófono de tu interfaz.
    - "Sonido de la PC": todo lo que suena en Windows (YouTube, Spotify...).
      Elige una salida de Windows que no uses (por ejemplo, la del monitor
@@ -21,9 +23,9 @@ CÓMO USARLO
      escuchando normal; sirve para mandarla a Discord u OBS sin que
      tus amigos se escuchen a sí mismos. Para dejar de compartirla,
      usa Mute. (Necesita Windows 10 versión 2004 o más nuevo.)
-4. En "3. Lo que sale del DAW" elige a dónde va el audio (normalmente
+4. En "3. Salida del DAW" elige a dónde va el audio (normalmente
    "Interfaz · Salidas 1-2").
-5. En "4. Así lo configuras en tu DAW" elige tu DAW (REAPER, Studio
+5. Presiona "Guía para tu DAW" (arriba) y elige tu DAW (REAPER, Studio
    One u otro). Verás un dibujo de tus pistas y a qué salida va cada
    una (haz clic en los botones para cambiarlo), y los pasos exactos
    para dejar tu DAW configurado.
@@ -40,6 +42,11 @@ CÓMO USARLO
 - Tu interfaz ASIO solo puede usarla un programa a la vez: cierra otros
   programas que la usen (por ejemplo, VB-Audio Matrix o Voicemeeter).
 
+IDIOMA
+------
+La ventana sale en el idioma de Windows (español o inglés). Para
+cambiarlo: "Opciones" (arriba) > "Idioma".
+
 PASARLE TU CONFIGURACIÓN A UN AMIGO
 -----------------------------------
 En "Opciones" (arriba), "Exportar configuración" la guarda en un
@@ -55,7 +62,7 @@ En "Opciones" (arriba):
   sigue abierta en su ícono junto al reloj. Haz clic en el ícono para
   volver a verla. Para cerrarla del todo: clic derecho en el ícono >
   "Salir". (Si no ves el ícono, búscalo en la flechita junto al reloj.)
-- "Abrir al iniciar Windows": se abre sola al prender el computador,
+- "Abrir al iniciar Windows": se abre sola al encender el computador,
   directo en segundo plano.
 Tu DAW suena igual con la ventana abierta o cerrada: estas opciones
 solo son para tenerla a mano.
@@ -66,13 +73,15 @@ Cuando hay una versión nueva, la ventana lo avisa arriba. Cierra tu
 DAW y presiona "Actualizar ahora". Windows te pide permiso: responde
 "Sí". Simple Matrix se cierra, se instala y se vuelve a abrir sola.
 Tu configuración se mantiene.
+Simple Matrix busca versiones nuevas sola (al abrirla y cada 3 horas).
+Para buscar en este momento: "Opciones" (arriba) > "Buscar actualizaciones".
 
 MICRÓFONO VIRTUAL (opcional)
 ----------------------------
 Para mandar el audio del DAW a Discord, OBS, etc., instala VB-Cable
-(gratis, desde vb-audio.com). Luego, en "3. Lo que sale del DAW",
-agrega una salida estéreo hacia "CABLE Input", y en Discord u OBS
-elige "CABLE Output" como micrófono.
+(gratis, desde vb-audio.com). Luego, en "3. Salida del DAW", agrega
+una salida estéreo hacia "CABLE Input", y en Discord u OBS elige
+"CABLE Output" como micrófono.
 
 SI ALGO NO SUENA
 ----------------

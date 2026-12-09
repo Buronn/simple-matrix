@@ -171,14 +171,14 @@ impl AsioDriver {
         use winreg::enums::HKEY_LOCAL_MACHINE;
         let root = winreg::RegKey::predef(HKEY_LOCAL_MACHINE)
             .open_subkey("SOFTWARE\\ASIO")
-            .map_err(|_| "No hay drivers ASIO instalados".to_string())?;
+            .map_err(|_| crate::tr!("No ASIO drivers installed", "No hay drivers ASIO instalados").to_string())?;
         let want = name.to_lowercase();
         let keys: Vec<String> = root.enum_keys().filter_map(|k| k.ok()).collect();
         let key = keys
             .iter()
             .find(|k| k.to_lowercase() == want)
             .or_else(|| keys.iter().find(|k| k.to_lowercase().contains(&want)))
-            .ok_or_else(|| format!("No encontré el driver ASIO \"{name}\""))?;
+            .ok_or_else(|| crate::tr!(fmt "ASIO driver \"{name}\" not found", "No encontré el driver ASIO \"{name}\""))?;
         if key.to_lowercase().contains("simple matrix") {
             return Err("interfaz_asio no puede ser el propio Simple Matrix".into());
         }
@@ -191,7 +191,7 @@ impl AsioDriver {
         // Por convención ASIO, el CLSID también se usa como IID.
         let hr = unsafe { CoCreateInstance(&guid, std::ptr::null_mut(), 1, &guid, &mut out) };
         if hr < 0 || out.is_null() {
-            return Err(format!("No pude abrir \"{key}\" (HRESULT {hr:#x})"));
+            return Err(crate::tr!(fmt "Couldn't open \"{key}\" (HRESULT {hr:#x})", "No pude abrir \"{key}\" (HRESULT {hr:#x})"));
         }
         Ok(AsioDriver { p: out as *mut *const IAsioVtbl })
     }

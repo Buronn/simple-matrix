@@ -28,6 +28,8 @@ UninstallDisplayIcon={app}\SimpleMatrix.exe
 UninstallDisplayName={#AppName}
 
 [Languages]
+; El primero es el que se usa si Windows no está en ninguno de estos idiomas.
+Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
@@ -36,7 +38,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\target\release\SimpleMatrix.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\simple_matrix.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
-Source: "..\LEEME.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
+Source: "..\README.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme; Languages: en
+Source: "..\README.txt"; DestDir: "{app}"; Flags: ignoreversion; Languages: es
+Source: "..\LEEME.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme; Languages: es
+Source: "..\LEEME.txt"; DestDir: "{app}"; Flags: ignoreversion; Languages: en
 
 [Registry]
 ; Objeto COM del driver

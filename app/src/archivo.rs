@@ -5,9 +5,13 @@ use windows::core::{w, PWSTR};
 use windows::Win32::UI::Controls::Dialogs::*;
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
-const FILTRO: windows::core::PCWSTR = w!("Configuración de Simple Matrix (*.toml)\0*.toml\0Todos los archivos\0*.*\0\0");
-
 fn dialogo(guardar: bool, nombre: &str) -> Option<PathBuf> {
+    let filtro: Vec<u16> = common::tr!(
+        "Simple Matrix settings (*.toml)\0*.toml\0All files\0*.*\0\0",
+        "Configuración de Simple Matrix (*.toml)\0*.toml\0Todos los archivos\0*.*\0\0"
+    )
+    .encode_utf16()
+    .collect();
     let mut buf = vec![0u16; 1024];
     for (i, c) in nombre.encode_utf16().take(buf.len() - 1).enumerate() {
         buf[i] = c;
@@ -15,7 +19,7 @@ fn dialogo(guardar: bool, nombre: &str) -> Option<PathBuf> {
     let mut ofn = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: unsafe { GetForegroundWindow() },
-        lpstrFilter: FILTRO,
+        lpstrFilter: windows::core::PCWSTR(filtro.as_ptr()),
         lpstrFile: PWSTR(buf.as_mut_ptr()),
         nMaxFile: buf.len() as u32,
         lpstrDefExt: w!("toml"),

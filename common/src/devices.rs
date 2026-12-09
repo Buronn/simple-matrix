@@ -112,7 +112,7 @@ pub fn set_default_render(id: &str) -> Result<(), String> {
         let mut p: *mut c_void = std::ptr::null_mut();
         let hr = RawCoCreateInstance(&CLSID_POLICY_CONFIG, std::ptr::null_mut(), 0x17, &IID_IPOLICY_CONFIG, &mut p);
         if hr < 0 || p.is_null() {
-            return Err(format!("No pude cambiar la salida de Windows ({hr:#x})"));
+            return Err(crate::tr!(fmt "Couldn't change the Windows output ({hr:#x})", "No pude cambiar la salida de Windows ({hr:#x})"));
         }
         let vtbl = *(p as *const *const usize);
         let set: unsafe extern "system" fn(*mut c_void, PCWSTR, i32) -> i32 =
@@ -123,7 +123,7 @@ pub fn set_default_render(id: &str) -> Result<(), String> {
         for role in 0..3 {
             let hr = set(p, PCWSTR(wid.as_ptr()), role);
             if hr < 0 {
-                res = Err(format!("No pude cambiar la salida de Windows ({hr:#x})"));
+                res = Err(crate::tr!(fmt "Couldn't change the Windows output ({hr:#x})", "No pude cambiar la salida de Windows ({hr:#x})"));
             }
         }
         release(p);

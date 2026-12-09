@@ -434,17 +434,21 @@ pub fn exportar(cfg: &Config, destino: &std::path::Path) -> Result<(), String> {
 /// - Si usa una interfaz ASIO que no está instalada aquí, se queda la interfaz actual.
 /// - El DAW elegido es de cada persona: se queda el actual.
 pub fn importar(txt: &str, actual: &Config, asio_instalados: &[String]) -> Result<(Config, Vec<String>), String> {
-    const NO_ES: &str = "Ese archivo no es una configuración de Simple Matrix.";
+    let no_es = crate::tr!("That file isn't a Simple Matrix configuration.", "Ese archivo no es una configuración de Simple Matrix.");
     // Cualquier archivo .toml "carga" (con valores predeterminados): exigir algo nuestro.
-    let tabla: toml::Table = txt.parse().map_err(|_| NO_ES.to_string())?;
+    let tabla: toml::Table = txt.parse().map_err(|_| no_es.to_string())?;
     if !["interfaz", "entrada", "salida"].iter().any(|k| tabla.contains_key(*k)) {
-        return Err(NO_ES.into());
+        return Err(no_es.into());
     }
-    let mut c = parse(txt).map_err(|_| NO_ES.to_string())?;
+    let mut c = parse(txt).map_err(|_| no_es.to_string())?;
     let mut avisos = vec![];
     let i = &c.interfaz;
     if i.tipo == TipoInterfaz::Asio && !i.asio.is_empty() && !asio_instalados.contains(&i.asio) {
-        avisos.push(format!("Esa configuración usa la interfaz \"{}\", que no está en esta PC: dejé la tuya.", i.asio));
+        let asio = &i.asio;
+        avisos.push(crate::tr!(fmt
+            "That configuration uses \"{asio}\", which isn't on this PC: kept yours.",
+            "Esa configuración usa la interfaz \"{asio}\", que no está en esta PC: dejé la tuya."
+        ));
         c.interfaz = actual.interfaz.clone();
     }
     c.daw = actual.daw.clone();

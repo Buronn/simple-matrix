@@ -8,7 +8,7 @@ Driver ASIO + aplicación para juntar una interfaz de audio con dispositivos de 
 **[SimpleMatrix-Setup.exe (última versión)](https://github.com/Buronn/simple-matrix/releases/latest/download/SimpleMatrix-Setup.exe)**
 · [todas las versiones](https://github.com/Buronn/simple-matrix/releases)
 
-Instrucciones para usuarios: `LEEME.txt` (se instala junto al programa). Windows puede mostrar
+Instrucciones para usuarios: `README.txt` (inglés) y `LEEME.txt` (español), se instalan junto al programa. Windows puede mostrar
 un aviso de SmartScreen porque el instalador no tiene firma digital: "Más información" >
 "Ejecutar de todas formas".
 
@@ -92,6 +92,13 @@ como artefacto del workflow, sin publicar release.
   - Si se abre una segunda copia, le pide a la primera que muestre su ventana.
   - Al recibir `WM_ENDSESSION` (Windows se apaga, o el instalador cierra la app) sale de inmediato.
     El instalador lo usa para cerrar la copia en segundo plano antes de instalar o desinstalar.
+- **Idiomas** (`common/src/idioma.rs`): inglés (principal) y español. Se usa el idioma de Windows
+  (`GetUserDefaultUILanguage`), salvo que se elija otro en Opciones (`Idioma` = `en`/`es` en
+  `HKCU\Software\Simple Matrix`; el driver lee lo mismo para sus avisos).
+  - Todo texto visible va con `tr!("English", "Español")`; con `{variables}`,
+    `tr!(fmt "Hello {n}", "Hola {n}")` (devuelve `String`).
+  - El instalador elige inglés o español según Windows e instala `README.txt` (inglés) y
+    `LEEME.txt` (español).
 - Configuración: `%APPDATA%\SimpleMatrix\config.toml`. Log: `%APPDATA%\SimpleMatrix\log.txt`.
   - Si `config.toml` no se puede leer, el driver usa la predeterminada sin tocar el archivo
     (así un driver viejo no rompe la configuración de una app nueva). La app lo renombra a

@@ -224,9 +224,11 @@ fn salir() {
 
 unsafe fn menu(h: HWND) {
     let Ok(m) = CreatePopupMenu() else { return };
-    let _ = AppendMenuW(m, MF_STRING, ID_ABRIR, w!("Abrir Simple Matrix"));
+    let abrir = windows::core::HSTRING::from(common::tr!("Open Simple Matrix", "Abrir Simple Matrix"));
+    let salir_txt = windows::core::HSTRING::from(common::tr!("Quit", "Salir"));
+    let _ = AppendMenuW(m, MF_STRING, ID_ABRIR, &abrir);
     let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-    let _ = AppendMenuW(m, MF_STRING, ID_SALIR, w!("Salir"));
+    let _ = AppendMenuW(m, MF_STRING, ID_SALIR, &salir_txt);
     let _ = SetMenuDefaultItem(m, ID_ABRIR as u32, 0);
     let mut p = POINT::default();
     let _ = GetCursorPos(&mut p);
@@ -322,7 +324,7 @@ pub fn con_windows() -> bool {
 pub fn set_con_windows(si: bool) -> Result<(), String> {
     let k = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey_with_flags(RUN, KEY_READ | KEY_WRITE)
-        .map_err(|e| format!("No pude cambiar el inicio de Windows: {e}"))?;
+        .map_err(error_inicio)?;
     let r = if si {
         k.set_value(VALOR_RUN, &comando_inicio().unwrap_or_default())
     } else {
@@ -331,7 +333,11 @@ pub fn set_con_windows(si: bool) -> Result<(), String> {
             r => r,
         }
     };
-    r.map_err(|e| format!("No pude cambiar el inicio de Windows: {e}"))
+    r.map_err(error_inicio)
+}
+
+fn error_inicio(e: std::io::Error) -> String {
+    common::tr!(fmt "Couldn't change Windows startup: {e}", "No pude cambiar el inicio de Windows: {e}")
 }
 
 /// Si Simple Matrix se abre con Windows, apuntar a este .exe (por si se instaló en otra carpeta).

@@ -6,6 +6,7 @@
 //!   marca como "bajado de internet" y no aparece SmartScreen) y lo abre en modo silencioso con
 //!   `/ACTUALIZAR`, que al terminar vuelve a abrir la app (ver installer/simplematrix.iss).
 
+use common::tr;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
@@ -20,11 +21,12 @@ pub fn link_descarga() -> String {
     format!("https://github.com/{REPO}/releases/latest/download/{INSTALADOR}")
 }
 
-/// Busca en segundo plano. Llega `Some("1.2.0")` solo si hay una versión más nueva que esta.
-pub fn buscar() -> Receiver<Option<String>> {
+/// Busca en segundo plano. Llega `Ok(Some("1.2.0"))` solo si hay una versión más nueva que esta,
+/// `Ok(None)` si esta es la última, y `Err` si no se pudo consultar (por ejemplo, sin internet).
+pub fn buscar() -> Receiver<Result<Option<String>, String>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let nueva = ultima_version().ok().filter(|v| es_mas_nueva(v, env!("CARGO_PKG_VERSION")));
+        let nueva = ultima_version().map(|v| Some(v).filter(|v| es_mas_nueva(v, env!("CARGO_PKG_VERSION"))));
         let _ = tx.send(nueva);
     });
     rx
@@ -175,21 +177,23 @@ pub fn actualizar(version: String) -> Arc<Mutex<Estado>> {
 pub fn descargar(version: &str, mut progreso: impl FnMut(u64, Option<u64>)) -> Result<PathBuf, String> {
     use std::io::Write;
     let ruta = format!("/{REPO}/releases/download/v{version}/{INSTALADOR}");
-    let r = http::pedir("GET", "github.com", &ruta, true).map_err(|e| format!("No pude conectarme a GitHub ({e})"))?;
+    let r = http::pedir("GET", "github.com", &ruta, true)
+        .map_err(|e| tr!(fmt "Couldn't connect to GitHub ({e})", "No pude conectarme a GitHub ({e})"))?;
     match r.estado() {
         200 => {}
-        404 => return Err(format!("No encontré el instalador de la versión {version}.")),
-        n => return Err(format!("GitHub respondió {n}.")),
+        404 => return Err(tr!(fmt "Installer for version {version} not found.", "No encontré el instalador de la versión {version}.")),
+        n => return Err(tr!(fmt "GitHub replied {n}.", "GitHub respondió {n}.")),
     }
     let total = r.largo();
     let destino = std::env::temp_dir().join(format!("{PREFIJO_TEMP}{version}.exe"));
     let parcial = destino.with_extension("part");
-    let mut f = std::fs::File::create(&parcial).map_err(|e| format!("No pude guardar la descarga: {e}"))?;
+    let no_guarde = |e: std::io::Error| tr!(fmt "Couldn't save the download: {e}", "No pude guardar la descarga: {e}");
+    let mut f = std::fs::File::create(&parcial).map_err(no_guarde)?;
     let mut buf = vec![0u8; 64 * 1024];
     let mut hecho = 0u64;
     let mut inicio = [0u8; 2];
     loop {
-        let n = r.leer(&mut buf).map_err(|e| format!("Se cortó la descarga ({e})"))?;
+        let n = r.leer(&mut buf).map_err(|e| tr!(fmt "The download was interrupted ({e})", "Se cortó la descarga ({e})"))?;
         if n == 0 {
             break;
         }
@@ -198,7 +202,7 @@ pub fn descargar(version: &str, mut progreso: impl FnMut(u64, Option<u64>)) -> R
                 inicio[hecho as usize + i] = *b;
             }
         }
-        f.write_all(&buf[..n]).map_err(|e| format!("No pude guardar la descarga: {e}"))?;
+        f.write_all(&buf[..n]).map_err(no_guarde)?;
         hecho += n as u64;
         progreso(hecho, total);
     }
@@ -206,10 +210,10 @@ pub fn descargar(version: &str, mut progreso: impl FnMut(u64, Option<u64>)) -> R
     // Comprobar que llegó completo y que es un programa de Windows ("MZ").
     if total.is_some_and(|t| t != hecho) || &inicio != b"MZ" || hecho < 100_000 {
         let _ = std::fs::remove_file(&parcial);
-        return Err("La descarga llegó incompleta. Prueba de nuevo.".into());
+        return Err(tr!("The download is incomplete. Try again.", "La descarga llegó incompleta. Prueba de nuevo.").into());
     }
     let _ = std::fs::remove_file(&destino);
-    std::fs::rename(&parcial, &destino).map_err(|e| format!("No pude guardar la descarga: {e}"))?;
+    std::fs::rename(&parcial, &destino).map_err(no_guarde)?;
     Ok(destino)
 }
 
@@ -227,7 +231,11 @@ fn abrir_instalador(ruta: &std::path::Path) -> Result<(), String> {
     if r.0 as usize > 32 {
         Ok(())
     } else {
-        Err("No se abrió el instalador. Si Windows te pidió permiso, tienes que responder \"Sí\".".into())
+        Err(tr!(
+            "The installer didn't open. If Windows asked for permission, answer \"Yes\".",
+            "No se abrió el instalador. Si Windows te pidió permiso, tienes que responder \"Sí\"."
+        )
+        .into())
     }
 }
 

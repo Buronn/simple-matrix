@@ -5,6 +5,7 @@ pub mod apps;
 pub mod asio;
 pub mod config;
 pub mod devices;
+pub mod idioma;
 pub mod shared;
 
 use windows::core::GUID;

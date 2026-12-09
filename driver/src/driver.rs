@@ -405,7 +405,10 @@ fn start_service_thread() {
                             f(K_ASIO_RESET_REQUEST, 0, std::ptr::null_mut(), std::ptr::null_mut());
                             log("Reinicio pedido desde la app");
                         } else {
-                            s.set_error("Tu DAW no acepta el reinicio automático: reinicia el audio a mano.");
+                            s.set_error(common::tr!(
+                                "Your DAW doesn't accept automatic restarts: restart its audio manually.",
+                                "Tu DAW no acepta el reinicio automático: reinicia el audio a mano."
+                            ));
                         }
                     }
                 }
@@ -442,18 +445,18 @@ unsafe fn load_state(s: &mut State) -> Result<(), String> {
         let b = match i.tipo {
             TipoInterfaz::Asio => {
                 if i.asio.is_empty() {
-                    return Err("Abre la app Simple Matrix y elige tu interfaz de audio".into());
+                    return Err(common::tr!("Open the Simple Matrix app and choose your audio interface", "Abre la app Simple Matrix y elige tu interfaz de audio").into());
                 }
                 let d = AsioDriver::load(&i.asio)?;
                 if !d.init(s.sys) {
                     let m = d.error_message();
-                    return Err(format!("{}: {}", i.asio, if m.is_empty() { "no responde (¿ocupada?)" } else { &m }));
+                    return Err(format!("{}: {}", i.asio, if m.is_empty() { common::tr!("not responding (in use?)", "no responde (¿ocupada?)") } else { &m }));
                 }
                 Backend::Asio(d)
             }
             TipoInterfaz::Windows => {
                 if i.entrada_windows.is_empty() && i.salida_windows.is_empty() {
-                    return Err("Abre la app Simple Matrix y elige tu interfaz de audio".into());
+                    return Err(common::tr!("Open the Simple Matrix app and choose your audio interface", "Abre la app Simple Matrix y elige tu interfaz de audio").into());
                 }
                 let ch = |render, name: &str| {
                     if name.is_empty() {
@@ -490,15 +493,16 @@ unsafe fn load_state(s: &mut State) -> Result<(), String> {
             if let Ruta::Interfaz(k) = c.ruta {
                 if k >= n {
                     c.ruta = Ruta::Nada;
-                    warn = format!("\"{}\": la interfaz tiene {n} {que}", c.nombre);
+                    let nombre = &c.nombre;
+                    warn = common::tr!(fmt "\"{nombre}\": the interface only has {n} {que}", "\"{nombre}\": la interfaz tiene {n} {que}");
                 }
             }
         }
     };
     let mut chans_in = config::expandir(&cfg.entrada, true);
     let mut chans_out = config::expandir(&cfg.salida, false);
-    fix(&mut chans_in, n_in, "entradas");
-    fix(&mut chans_out, n_out, "salidas");
+    fix(&mut chans_in, n_in, common::tr!("inputs", "entradas"));
+    fix(&mut chans_out, n_out, common::tr!("outputs", "salidas"));
 
     if let Some(sh) = shared::get() {
         sh.iface_in.store(n_in as u32, Ordering::Relaxed);
@@ -966,7 +970,7 @@ unsafe extern "system" fn create_buffers(
             ENGINE.store(std::ptr::null_mut(), Ordering::Release);
             drop(Box::from_raw(ptr));
             let m = foc.error_message();
-            set_err(s, format!("La interfaz no aceptó el buffer de {size} ({r}): {m}"));
+            set_err(s, common::tr!(fmt "The interface rejected a buffer of {size} ({r}): {m}", "La interfaz no aceptó el buffer de {size} ({r}): {m}"));
             return r;
         }
         let nin = eng.foc_in.len();
