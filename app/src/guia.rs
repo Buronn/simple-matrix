@@ -5,7 +5,6 @@ use common::config::{Config, Fila, Tipo};
 use common::tr;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
-const AMARILLO: Color32 = Color32::from_rgb(235, 190, 60);
 const COLORES: [Color32; 5] = [
     Color32::from_rgb(80, 200, 120),
     Color32::from_rgb(90, 160, 240),
@@ -283,18 +282,18 @@ pub fn mostrar(ui: &mut egui::Ui, cfg: &mut Config, nombre_app: &dyn Fn(&str) ->
                     fmt "\"{n}\": you already hear this app on your speakers; sending it to \"{s0}\" too makes it sound twice.",
                     "\"{n}\": ya escuchas esta aplicación en tus parlantes; si también la mandas a \"{s0}\" sonará doble."
                 ))
-                .color(AMARILLO),
+                .color(crate::tema::de(ui).aviso),
             );
         }
         if f.tipo == Tipo::Windows && trans {
             ui.label(
                 RichText::new(tr!(
                     fmt "\"{n}\": includes all PC audio. If Discord plays there, your friends will hear themselves. \
-                     To share only music, use \"+ Share an app\".",
+                     To share only music, use \"+ Add\" > \"Share an app\".",
                     "\"{n}\": incluye todo el sonido de la PC. Si Discord suena ahí, tus amigos se escucharán a sí mismos. \
-                     Para compartir solo la música, usa \"+ Compartir una aplicación\"."
+                     Para compartir solo la música, usa \"+ Agregar\" > \"Compartir una aplicación\"."
                 ))
-                .color(AMARILLO),
+                .color(crate::tema::de(ui).aviso),
             );
         }
     }

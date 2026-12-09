@@ -6,6 +6,8 @@ mod archivo;
 mod bandeja;
 mod guia;
 mod icono;
+mod tema;
+mod vista;
 use guia::adivinar_daw;
 
 use common::apps;
@@ -56,7 +58,11 @@ fn main() -> eframe::Result<()> {
             .with_title("Simple Matrix")
             .with_inner_size([1130.0, 700.0])
             .with_min_inner_size([820.0, 440.0])
-            .with_icon(icono()),
+            .with_icon(icono())
+            .with_transparent(true)
+            // Barra de título propia (ver `controles_ventana`): la de Windows se ve mal con el
+            // fondo translúcido en Windows 10.
+            .with_decorations(false),
         ..Default::default()
     };
     if !dev {
@@ -134,6 +140,13 @@ struct App {
     guia: bool,
     /// Idioma elegido en Opciones (None = el de Windows).
     idioma: Option<bool>,
+    /// Tema elegido en Opciones (None = el de Windows, Some(true) = oscuro).
+    tema: Option<bool>,
+    /// Fila abierta con los tres puntos, en cada sección.
+    abierta_in: Option<usize>,
+    abierta_out: Option<usize>,
+    /// Ya se pidió el fondo translúcido a Windows.
+    fondo_listo: bool,
 }
 
 /// Saturación: el pico llegó a 0 dBFS.
@@ -180,7 +193,8 @@ fn elegir_interfaz(lista: &[String]) -> String {
 
 impl App {
     fn new(cc: &eframe::CreationContext, oculta: bool) -> App {
-        cc.egui_ctx.set_zoom_factor(1.1);
+        tema::fuentes(&cc.egui_ctx);
+        tema::aplicar(&cc.egui_ctx);
         let primera_vez = config::path().map(|p| !p.exists()).unwrap_or(true);
         let (mut cfg, config_perdida) = config::load_app();
         let primera_vez = primera_vez || config_perdida.is_some();
@@ -222,6 +236,10 @@ impl App {
             ocultar: oculta,
             guia: false,
             idioma: idioma::elegido(),
+            tema: tema::elegido(),
+            abierta_in: None,
+            abierta_out: None,
+            fondo_listo: false,
         };
         // La configuración predeterminada tiene los nombres en español.
         if primera_vez && !idioma::es() && app.cfg.entrada.len() == 3 && app.cfg.salida.len() == 1 {
@@ -302,29 +320,123 @@ impl App {
         self.dirty_at = None;
     }
 
-    /// "Todo guardado": que se note que cada cambio se guarda solo.
-    fn guardado_ui(&self, ui: &mut egui::Ui) {
+    /// Cada cuánto redibujar sin que el usuario haga nada. Con sonido, los medidores se mueven
+    /// (30 por segundo); sin sonido, basta con revisar el estado de vez en cuando.
+    fn cada_cuanto(&self) -> Duration {
+        if self.ocultar {
+            return Duration::ZERO;
+        }
+        let medidores = self.met_in.iter().chain(&self.met_out).any(|m| m.nivel > 1e-4 || m.pico > 1e-4);
+        if medidores || self.actualizando.is_some() || self.busqueda_manual {
+            Duration::from_millis(33)
+        } else if self.sonando() || self.dirty_at.is_some() {
+            // El DAW suena pero en silencio: revisar seguido, para que el medidor arranque enseguida.
+            Duration::from_millis(150)
+        } else {
+            Duration::from_millis(500)
+        }
+    }
+
+    /// "Guardado": que se note que cada cambio se guarda solo.
+    fn guardado_ui(&self, ui: &mut egui::Ui, p: &tema::Paleta) {
         let reciente = self.guardado_at.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
         let (txt, col) = if self.dirty_at.is_some() {
-            (tr!("Saving...", "Guardando..."), Color32::GRAY)
+            (tr!("Saving...", "Guardando..."), p.tenue)
         } else if reciente {
-            (tr!("Saved", "Guardado"), VERDE)
+            (tr!("Saved", "Guardado"), p.ok)
         } else {
-            (tr!("All saved", "Todo guardado"), Color32::GRAY)
+            (tr!("All saved", "Todo guardado"), p.tenue)
         };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(RichText::new(txt).size(12.0).color(col));
             visto_bueno(ui, col);
-            ui.label(RichText::new(txt).color(col));
         })
         .response
         .on_hover_text(tr!("Changes save automatically.", "Los cambios se guardan solos."));
     }
 
-    /// Botón "Opciones" (con una tuerca) y su menú.
+    /// Etiqueta de estado: sonando, detenido, esperando al DAW.
+    fn estado_ui(&self, ui: &mut egui::Ui, p: &tema::Paleta) {
+        let (txt, col, fondo) = if self.sonando() {
+            let s = self.shm.unwrap();
+            let sr = s.sample_rate.load(Ordering::Relaxed) as f32 / 1000.0;
+            let bs = s.buffer_size.load(Ordering::Relaxed);
+            (tr!(fmt "Playing · {sr} kHz · buffer {bs}", "Sonando · {sr} kHz · buffer {bs}"), p.ok, p.ok_fondo)
+        } else if self.daw_cargado() {
+            (tr!("DAW loaded, stopped", "DAW cargado, detenido").to_string(), p.aviso, p.aviso_fondo)
+        } else if !self.driver_ok {
+            (tr!("Driver not installed", "Driver no instalado").to_string(), p.peligro, p.aviso_fondo)
+        } else {
+            (tr!("Waiting for the DAW", "Esperando al DAW").to_string(), p.tenue, p.fila)
+        };
+        egui::Frame::new().fill(fondo).corner_radius(99).inner_margin(egui::Margin::symmetric(12, 5)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 4.0, col);
+                ui.label(RichText::new(txt).font(tema::fuerte(12.0)).color(col));
+            });
+        });
+    }
+
+    /// Botón con la interfaz de audio elegida; abre la lista para cambiarla.
+    fn interfaz_ui(&mut self, ui: &mut egui::Ui, p: &tema::Paleta) {
+        let i = &self.cfg.interfaz;
+        let nombre = match i.tipo {
+            TipoInterfaz::Asio if i.asio.is_empty() => tr!("Choose your audio interface", "Elige tu interfaz de audio").to_string(),
+            TipoInterfaz::Asio => i.asio.clone(),
+            TipoInterfaz::Windows => tr!("Windows device (no ASIO)", "Dispositivo de Windows (sin ASIO)").to_string(),
+        };
+        let (a, b) = (i.canales_entrada, i.canales_salida);
+        let canales = tr!(fmt "{a} in · {b} out", "{a} entradas · {b} salidas");
+        let mut job = egui::text::LayoutJob::default();
+        let fmt = |font: egui::FontId, color: Color32| egui::TextFormat { font_id: font, color, ..Default::default() };
+        job.append(&nombre, 0.0, fmt(tema::fuerte(13.5), p.texto));
+        job.append(&canales, 10.0, fmt(egui::FontId::proportional(12.0), p.tenue));
+        job.append("▾", 8.0, fmt(egui::FontId::proportional(12.0), p.tenue));
+        let r = ui
+            .add(egui::Button::new(job).min_size(egui::vec2(0.0, 32.0)))
+            .on_hover_text(tr!("Your audio interface: click to change it", "Tu interfaz de audio: clic para cambiarla"));
+        let id = ui.make_persistent_id("interfaz");
+        if r.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(id));
+        }
+        let (mut cambio, mut refrescar) = (false, false);
+        egui::popup_below_widget(ui, id, &r, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+            ui.set_min_width(320.0);
+            ui.label(RichText::new(tr!("Audio interface (ASIO)", "Interfaz de audio (ASIO)")).small().weak());
+            let i = &mut self.cfg.interfaz;
+            for n in &self.l.asio {
+                let sel = i.tipo == TipoInterfaz::Asio && &i.asio == n;
+                if ui.selectable_label(sel, n).clicked() && !sel {
+                    i.tipo = TipoInterfaz::Asio;
+                    i.asio = n.clone();
+                    cambio = true;
+                }
+            }
+            ui.separator();
+            let sel = i.tipo == TipoInterfaz::Windows;
+            if ui.selectable_label(sel, tr!("Use a Windows device (no ASIO)", "Usar un dispositivo de Windows (sin ASIO)")).clicked() && !sel {
+                i.tipo = TipoInterfaz::Windows;
+                cambio = true;
+            }
+            ui.separator();
+            refrescar = ui.button(tr!("Refresh devices", "Actualizar dispositivos")).clicked();
+        });
+        if refrescar {
+            self.l = Listas::cargar();
+            self.driver_ok = asio::driver_installed();
+        }
+        if cambio || refrescar {
+            self.actualizar_canales();
+        }
+    }
+
+    /// Botón "Opciones" (una tuerca) y su menú.
     fn opciones_ui(&mut self, ui: &mut egui::Ui) {
-        let r = ui.add(egui::Button::new(format!("        {}", tr!("Options", "Opciones"))));
-        tuerca(ui, egui::pos2(r.rect.left() + 12.0, r.rect.center().y), ui.visuals().text_color());
+        let r = ui.add(egui::Button::new("").min_size(egui::vec2(34.0, 30.0))).on_hover_text(tr!("Options", "Opciones"));
+        tuerca(ui, r.rect.center(), ui.visuals().text_color());
         let id = ui.make_persistent_id("opciones");
         if r.clicked() {
             ui.memory_mut(|m| m.toggle_popup(id));
@@ -347,6 +459,15 @@ impl App {
                     if ui.selectable_label(self.idioma == v, t).clicked() && self.idioma != v {
                         self.idioma = v;
                         idioma::elegir(v);
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(tr!("Theme:", "Tema:"));
+                for (v, t) in [(None, tr!("Automatic", "Automático")), (Some(true), tr!("Dark", "Oscuro")), (Some(false), tr!("Light", "Claro"))] {
+                    if ui.selectable_label(self.tema == v, t).clicked() && self.tema != v {
+                        self.tema = v;
+                        tema::elegir(ui.ctx(), v);
                     }
                 }
             });
@@ -627,56 +748,6 @@ fn abrir_carpeta() {
     }
 }
 
-/// Medidor de una fila (uno o dos canales). Hacer clic borra la marca de saturación.
-fn medidor(ui: &mut egui::Ui, m: &mut [Medidor]) {
-    let nivel = m.iter().map(|x| x.nivel).fold(0.0, f32::max);
-    let pico = m.iter().map(|x| x.pico).fold(0.0, f32::max);
-    let saturo = m.iter().any(|x| x.saturo);
-    let db = |v: f32| 20.0 * v.max(1e-6).log10();
-    let frac = |v: f32| ((db(v) + 60.0) / 60.0).clamp(0.0, 1.0);
-    let color = |v: f32| match db(v) {
-        d if d > -1.0 => ROJO,
-        d if d > -12.0 => AMARILLO,
-        _ => VERDE,
-    };
-
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(106.0, 12.0), egui::Sense::click());
-    let barra = egui::Rect::from_min_size(rect.min, egui::vec2(90.0, 12.0));
-    let luz = egui::Rect::from_min_size(egui::pos2(rect.max.x - 11.0, rect.min.y), egui::vec2(11.0, 12.0));
-    let p = ui.painter();
-    let borde = ui.visuals().widgets.noninteractive.bg_stroke;
-    p.rect_filled(barra, 3.0, ui.visuals().extreme_bg_color);
-    p.rect_stroke(barra, 3.0, borde, egui::StrokeKind::Inside);
-    if frac(nivel) > 0.0 {
-        let mut r = barra;
-        r.set_width(barra.width() * frac(nivel));
-        p.rect_filled(r, 3.0, color(nivel));
-    }
-    if frac(pico) > 0.0 {
-        let x = (barra.left() + barra.width() * frac(pico)).clamp(barra.left() + 1.0, barra.right() - 1.0);
-        p.line_segment([egui::pos2(x, barra.top() + 1.0), egui::pos2(x, barra.bottom() - 1.0)], egui::Stroke::new(2.0_f32, color(pico)));
-    }
-    // Luz de saturación: queda prendida hasta que se hace clic.
-    p.rect_filled(luz, 3.0, if saturo { ROJO } else { ui.visuals().extreme_bg_color });
-    p.rect_stroke(luz, 3.0, borde, egui::StrokeKind::Inside);
-
-    let txt = if saturo {
-        tr!(
-            "Too loud, it may distort: lower the volume.\nClick to clear the red light.",
-            "Llegó al máximo y puede distorsionar: baja el volumen.\nHaz clic para borrar la luz roja."
-        )
-        .to_string()
-    } else if pico > 1e-6 {
-        let (n, p) = (db(nivel), db(pico));
-        tr!(fmt "{n:.0} dB (peak {p:.0} dB)", "{n:.0} dB (pico {p:.0} dB)")
-    } else {
-        tr!("No signal", "Sin señal").into()
-    };
-    if resp.on_hover_text(txt).clicked() {
-        m.iter_mut().for_each(|x| x.saturo = false);
-    }
-}
-
 fn texto_ruta(f: &Fila, entrada: bool, l: &Listas) -> String {
     let lista = if f.tipo == Tipo::Dispositivo && entrada { &l.caps } else { &l.rends };
     let falta = !f.dispositivo.is_empty() && !lista.iter().any(|d| d.name == f.dispositivo);
@@ -722,18 +793,6 @@ fn nombre_app(exe: &str, l: &Listas) -> String {
 }
 
 type Iconos = HashMap<String, Option<egui::TextureHandle>>;
-
-fn icono_ui(ui: &mut egui::Ui, iconos: &Iconos, exe: &str, size: f32) {
-    match iconos.get(exe).and_then(|t| t.as_ref()) {
-        Some(t) => {
-            ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(size, size)));
-        }
-        None => {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-            ui.painter().rect_filled(r.shrink(1.0), 4.0, Color32::from_gray(70));
-        }
-    }
-}
 
 /// Ícono del ejecutable (32x32) como imagen para egui.
 fn icono_exe(ruta: &str) -> Option<egui::ColorImage> {
@@ -792,224 +851,12 @@ fn icono_exe(ruta: &str) -> Option<egui::ColorImage> {
     }
 }
 
-fn combo_ruta(ui: &mut egui::Ui, id: (&str, usize), f: &mut Fila, entrada: bool, n_iface: usize, l: &Listas, iconos: &Iconos) {
-    egui::ComboBox::from_id_salt(id)
-        .width(270.0)
-        .selected_text(texto_ruta(f, entrada, l))
-        .show_ui(ui, |ui| {
-            ui.label(RichText::new(tr!("Audio interface", "Interfaz de audio")).weak());
-            if f.estereo {
-                for c in (1..n_iface).step_by(2) {
-                    let sel = f.tipo == Tipo::Interfaz && f.canal == c;
-                    if ui.selectable_label(sel, nombre_canales(entrada, true, c)).clicked() {
-                        f.tipo = Tipo::Interfaz;
-                        f.canal = c;
-                    }
-                }
-            } else {
-                for c in 1..=n_iface {
-                    let sel = f.tipo == Tipo::Interfaz && f.canal == c;
-                    if ui.selectable_label(sel, nombre_canales(entrada, false, c)).clicked() {
-                        f.tipo = Tipo::Interfaz;
-                        f.canal = c;
-                    }
-                }
-            }
-            let mut opcion = |ui: &mut egui::Ui, tipo: Tipo, d: &Dev| {
-                let sel = f.tipo == tipo && f.dispositivo == d.name;
-                if ui.selectable_label(sel, &d.name).clicked() {
-                    f.tipo = tipo;
-                    f.dispositivo = d.name.clone();
-                    f.canal = 1;
-                }
-            };
-            ui.separator();
-            if entrada {
-                ui.label(RichText::new(tr!("Windows microphones", "Micrófonos de Windows")).weak());
-                for d in &l.caps {
-                    opcion(ui, Tipo::Dispositivo, d);
-                }
-                ui.separator();
-                ui.label(RichText::new(tr!("PC audio (what plays on...)", "Sonido de la PC (lo que suena en...)")).weak());
-                for d in &l.rends {
-                    opcion(ui, Tipo::Windows, d);
-                }
-                ui.separator();
-                ui.label(RichText::new(tr!("One app (only its sound)", "Una aplicación (solo su sonido)")).weak());
-                if l.apps.is_empty() {
-                    ui.label(RichText::new(tr!("No app is playing audio right now.", "Ninguna aplicación está sonando ahora.")).weak().small());
-                }
-                for a in &l.apps {
-                    ui.horizontal(|ui| {
-                        icono_ui(ui, iconos, &a.exe, 18.0);
-                        let sel = f.tipo == Tipo::App && f.dispositivo == a.exe;
-                        let txt = if a.sonando { format!("{}  ({})", a.nombre, tr!("playing", "sonando")) } else { a.nombre.clone() };
-                        if ui.selectable_label(sel, txt).clicked() {
-                            let generico = f.nombre.is_empty()
-                                || ["Entrada", "Aplicación", "Input", "App"].iter().any(|g| f.nombre.starts_with(g))
-                                || (f.tipo == Tipo::App && f.nombre == nombre_app(&f.dispositivo, l));
-                            f.tipo = Tipo::App;
-                            f.dispositivo = a.exe.clone();
-                            f.canal = 1;
-                            f.estereo = true;
-                            if generico {
-                                f.nombre = a.nombre.clone();
-                            }
-                        }
-                    });
-                }
-            } else {
-                ui.label(RichText::new(tr!("Windows outputs", "Salidas de Windows")).weak());
-                for d in &l.rends {
-                    opcion(ui, Tipo::Dispositivo, d);
-                }
-            }
-            ui.separator();
-            if ui.selectable_label(f.tipo == Tipo::Nada, tr!("None", "Nada")).clicked() {
-                f.tipo = Tipo::Nada;
-            }
-        });
-}
-
-/// Dibuja las filas de entradas o salidas. Devuelve el id de un dispositivo
-/// si se pidió usarlo como salida de Windows.
-fn filas_ui(
-    ui: &mut egui::Ui,
-    id: &str,
-    filas: &mut Vec<Fila>,
-    entrada: bool,
-    n_iface: usize,
-    l: &Listas,
-    met: &mut [Medidor],
-    iconos: &Iconos,
-) -> (Option<String>, Option<(usize, String)>) {
-    ui.spacing_mut().slider_width = 110.0;
-    let mut quitar = None;
-    let mut usar_salida = None;
-    let mut ch = 0usize;
-    egui::Grid::new(id).num_columns(7).spacing([14.0, 10.0]).striped(true).show(ui, |ui| {
-        let h = |t: &str| RichText::new(t).weak();
-        ui.label(h("DAW"));
-        ui.label(h(tr!("Name", "Nombre")));
-        ui.label(h(if entrada { tr!("From", "Viene de") } else { tr!("To", "Va a") }));
-        ui.label(h(tr!("Level", "Nivel")));
-        ui.label(h(""));
-        ui.label(h(tr!("Volume", "Volumen")));
-        ui.label(h(""));
-        ui.end_row();
-
-        for (i, f) in filas.iter_mut().enumerate() {
-            let w = f.ancho();
-            let num = if w == 2 { format!("{}-{}", ch + 1, ch + 2) } else { format!("{}", ch + 1) };
-            ui.label(RichText::new(num).strong().size(16.0));
-
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut f.nombre).desired_width(120.0));
-                let t = if f.estereo { tr!("Stereo", "Estéreo") } else { "Mono" };
-                if ui.button(t).on_hover_text(tr!("Switch mono / stereo", "Cambiar mono / estéreo")).clicked() {
-                    f.estereo = !f.estereo;
-                    if f.estereo && f.tipo == Tipo::Interfaz && f.canal % 2 == 0 {
-                        f.canal -= 1; // los pares estéreo empiezan en impar
-                    }
-                }
-            });
-
-            ui.vertical(|ui| {
-                if f.tipo == Tipo::App && !f.dispositivo.is_empty() {
-                    ui.horizontal(|ui| {
-                        icono_ui(ui, iconos, &f.dispositivo, 20.0);
-                        combo_ruta(ui, (id, i), f, entrada, n_iface, l, iconos);
-                    });
-                    ui.label(
-                        RichText::new(tr!("You still hear it normally. Mute it to stop sharing.", "Tú la sigues escuchando. Usa Mute para dejar de compartirla."))
-                            .weak()
-                            .small(),
-                    );
-                } else {
-                    combo_ruta(ui, (id, i), f, entrada, n_iface, l, iconos);
-                }
-                let es_disp = matches!(f.tipo, Tipo::Dispositivo | Tipo::Windows | Tipo::App) && !f.dispositivo.is_empty();
-                if es_disp && !f.estereo {
-                    ui.horizontal(|ui| {
-                        if ui.selectable_label(f.canal == 1, tr!("Left", "Izquierdo")).clicked() {
-                            f.canal = 1;
-                        }
-                        if ui.selectable_label(f.canal == 2, tr!("Right", "Derecho")).clicked() {
-                            f.canal = 2;
-                        }
-                    });
-                }
-                if entrada && f.tipo == Tipo::Windows && !f.dispositivo.is_empty() {
-                    let es_def = l.default_out.as_ref().is_some_and(|d| d.name == f.dispositivo);
-                    if es_def {
-                        ui.label(RichText::new(tr!("It's the Windows output", "Es la salida de Windows")).color(VERDE).small());
-                    } else if ui
-                        .small_button(tr!("Use as Windows output", "Usar como salida de Windows"))
-                        .on_hover_text(tr!("All PC sound will go into the DAW here.", "Todo el sonido de la PC entrará al DAW por aquí."))
-                        .clicked()
-                    {
-                        usar_salida = l.rends.iter().find(|d| d.name == f.dispositivo).map(|d| d.id.clone());
-                    }
-                }
-            });
-
-            let n = met.len();
-            medidor(ui, &mut met[ch.min(n)..(ch + w).min(n)]);
-
-            let mut b = egui::Button::new(if f.mute { tr!("Muted", "Silenciado") } else { "Mute" }).min_size(egui::vec2(80.0, 0.0));
-            if f.mute {
-                b = b.fill(Color32::from_rgb(150, 45, 40));
-            }
-            if ui.add(b).clicked() {
-                f.mute = !f.mute;
-            }
-
-            ui.add(egui::Slider::new(&mut f.volumen_db, -60.0..=12.0).suffix(" dB").fixed_decimals(1));
-
-            if ui.button(tr!("Remove", "Quitar")).clicked() {
-                quitar = Some(i);
-            }
-            ui.end_row();
-            ch += w;
-        }
-    });
-    let quitar = quitar.map(|i| (i, filas.remove(i).nombre));
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let n = filas.len() + 1;
-        let base = if entrada { tr!("Input", "Entrada") } else { tr!("Output", "Salida") };
-        if ui.button(tr!("+ Add mono", "+ Agregar mono")).clicked() {
-            filas.push(Fila { nombre: format!("{base} {n}"), tipo: Tipo::Nada, ..Default::default() });
-        }
-        if ui.button(tr!("+ Add stereo", "+ Agregar estéreo")).clicked() {
-            filas.push(Fila { nombre: format!("{base} {n}"), estereo: true, tipo: Tipo::Nada, ..Default::default() });
-        }
-        if entrada
-            && ui
-                .button(tr!("+ Share an app", "+ Compartir una aplicación"))
-                .on_hover_text(tr!("Music, YouTube, a game...: only that app's sound.", "Música, YouTube, un juego...: solo el sonido de esa aplicación."))
-                .clicked()
-        {
-            filas.push(Fila { nombre: tr!("App", "Aplicación").into(), estereo: true, tipo: Tipo::App, ..Default::default() });
-        }
-    });
-    (usar_salida, quitar)
-}
-
-fn seccion(ui: &mut egui::Ui, titulo: &str, sub: &str, add: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::group(ui.style()).inner_margin(12.0).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new(titulo).size(18.0).strong());
-        if !sub.is_empty() {
-            ui.label(RichText::new(sub).weak());
-        }
-        ui.add_space(6.0);
-        add(ui);
-    });
-    ui.add_space(10.0);
-}
-
 impl eframe::App for App {
+    /// Transparente: el fondo lo pintan los paneles (con algo de transparencia si Windows lo permite).
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if self.cfg != self.saved {
             self.guardar();
@@ -1092,55 +939,102 @@ impl eframe::App for App {
         }
         self.leer_driver();
         self.refrescar_apps(ctx);
-        ctx.request_repaint_after(Duration::from_millis(if self.ocultar { 0 } else { 33 }));
-
-        // ---- Barra superior: estado
-        egui::TopBottomPanel::top("estado").show(ctx, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Simple Matrix").size(22.0).strong());
-                ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).weak());
-                ui.add_space(8.0);
-                self.opciones_ui(ui);
-                if ui
-                    .add(egui::Button::new(tr!("? DAW setup guide", "? Guía para tu DAW")).selected(self.guia))
-                    .on_hover_text(tr!(
-                        "Step by step: how to set up REAPER, Studio One or another DAW.",
-                        "Paso a paso: cómo configurar REAPER, Studio One u otro DAW."
-                    ))
-                    .clicked()
-                {
-                    self.guia = !self.guia;
+        ctx.request_repaint_after(self.cada_cuanto());
+        // Fondo translúcido: se pide una vez, cuando la ventana ya existe.
+        if !self.fondo_listo {
+            if let Some(h) = bandeja::ventana_principal() {
+                self.fondo_listo = true;
+                if tema::fondo_translucido(h) {
+                    tema::aplicar(ctx);
                 }
-                ui.add_space(8.0);
-                self.guardado_ui(ui);
+            }
+        }
+        let p = tema::paleta(ctx.style().visuals.dark_mode);
+
+        // ---- Barra superior
+        let marco_arriba = egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::symmetric(16, 10));
+        egui::TopBottomPanel::top("estado").frame(marco_arriba).show_separator_line(false).show(ctx, |ui| {
+            // La barra hace de barra de título: arrastrar mueve la ventana, doble clic la maximiza.
+            // Va primero, así los botones que se dibujan encima reciben sus propios clics.
+            let barra = egui::Rect::from_min_size(ui.max_rect().min - egui::vec2(16.0, 10.0), egui::vec2(ui.max_rect().width() + 32.0, 52.0));
+            let arrastre = ui.interact(barra, egui::Id::new("barra_titulo"), egui::Sense::click_and_drag());
+            if arrastre.drag_started_by(egui::PointerButton::Primary) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if arrastre.double_clicked() {
+                let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+            }
+            ui.horizontal(|ui| {
+                logo(ui, &p);
+                ui.label(RichText::new("Simple Matrix").font(tema::fuerte(17.0)));
+                ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).size(12.0).weak());
+                ui.add_space(6.0);
+                self.interfaz_ui(ui, &p);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (txt, col) = if self.sonando() {
-                        let s = self.shm.unwrap();
-                        let sr = s.sample_rate.load(Ordering::Relaxed) as f32 / 1000.0;
-                        let bs = s.buffer_size.load(Ordering::Relaxed);
-                        (tr!(fmt "Playing in the DAW · {sr} kHz · buffer {bs}", "Sonando en el DAW · {sr} kHz · buffer {bs}"), VERDE)
-                    } else if self.daw_cargado() {
-                        (tr!("DAW loaded, stopped", "DAW cargado, detenido").to_string(), AMARILLO)
-                    } else if !self.driver_ok {
-                        (tr!("Driver not installed", "Driver no instalado").to_string(), ROJO)
-                    } else {
-                        (tr!("Waiting for the DAW", "Esperando al DAW").to_string(), Color32::GRAY)
-                    };
-                    ui.label(RichText::new(txt).color(col).size(15.0));
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                    ui.painter().circle_filled(r.center(), 5.0, col);
+                    controles_ventana(ui, &p);
+                    ui.add_space(6.0);
+                    self.opciones_ui(ui);
+                    if ui
+                        .add(egui::Button::new(tr!("DAW setup guide", "Guía para tu DAW")).selected(self.guia))
+                        .on_hover_text(tr!(
+                            "Step by step: how to set up REAPER, Studio One or another DAW.",
+                            "Paso a paso: cómo configurar REAPER, Studio One u otro DAW."
+                        ))
+                        .clicked()
+                    {
+                        self.guia = !self.guia;
+                    }
+                    self.estado_ui(ui, &p);
+                    self.guardado_ui(ui, &p);
                 });
             });
+            if self.cfg.interfaz.tipo == TipoInterfaz::Windows {
+                let mut cambio = false;
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let i = &mut self.cfg.interfaz;
+                    for (titulo, valor, lista, salt) in [
+                        (tr!("Input:", "Entrada:"), &mut i.entrada_windows, &self.l.caps, "win_in"),
+                        (tr!("Output:", "Salida:"), &mut i.salida_windows, &self.l.rends, "win_out"),
+                    ] {
+                        ui.label(RichText::new(titulo).weak());
+                        let txt = if valor.is_empty() { tr!("Choose...", "Elige...").to_string() } else { valor.clone() };
+                        egui::ComboBox::from_id_salt(salt).width(260.0).selected_text(txt).show_ui(ui, |ui| {
+                            for d in lista {
+                                if ui.selectable_label(*valor == d.name, &d.name).clicked() && *valor != d.name {
+                                    *valor = d.name.clone();
+                                    cambio = true;
+                                }
+                            }
+                        });
+                    }
+                    ui.label(
+                        RichText::new(tr!(
+                            "Adds about 20-30 ms of latency. Use ASIO (or ASIO4ALL) if you can.",
+                            "Agrega unos 20-30 ms de latencia. Si puedes, usa ASIO (o ASIO4ALL)."
+                        ))
+                        .size(12.0)
+                        .color(p.aviso),
+                    );
+                });
+                if cambio {
+                    self.actualizar_canales();
+                }
+            }
+            if let Some(e) = &self.probe_err {
+                ui.label(RichText::new(e).color(p.aviso));
+            }
             if let Some(s) = self.shm {
                 let e = s.error();
                 if !e.is_empty() && self.daw_cargado() {
-                    ui.label(RichText::new(tr!(fmt "Driver notice: {e}", "Aviso del driver: {e}")).color(AMARILLO));
+                    ui.label(RichText::new(tr!(fmt "Driver notice: {e}", "Aviso del driver: {e}")).color(p.aviso));
                 }
             }
             let mut entendido = false;
             if self.config_perdida.is_some() && !self.config_perdida_visto {
-                egui::Frame::new().fill(Color32::from_rgb(70, 58, 20)).inner_margin(8.0).corner_radius(4.0).show(ui, |ui| {
+                ui.add_space(6.0);
+                banner(ui, p.aviso_fondo, |ui| {
                     ui.label(
                         RichText::new(tr!(
                             "Couldn't read your previous settings, so this is a fresh start. \
@@ -1148,14 +1042,12 @@ impl eframe::App for App {
                             "No pude leer tu configuración anterior, así que empecé una nueva. \
                              La anterior quedó como config.toml.viejo."
                         ))
-                        .color(AMARILLO),
+                        .color(p.aviso),
                     );
-                    ui.horizontal(|ui| {
-                        if ui.button(tr!("Open folder", "Abrir carpeta")).clicked() {
-                            abrir_carpeta();
-                        }
-                        entendido = ui.button(tr!("OK", "Entendido")).clicked();
-                    });
+                    if ui.button(tr!("Open folder", "Abrir carpeta")).clicked() {
+                        abrir_carpeta();
+                    }
+                    entendido = ui.button(tr!("OK", "Entendido")).clicked();
                 });
             }
             if entendido {
@@ -1165,58 +1057,57 @@ impl eframe::App for App {
             if let Some(v) = &self.version_nueva {
                 let estado = self.actualizando.as_ref().map(|e| e.lock().unwrap().clone());
                 let daw = self.daw_cargado();
-                egui::Frame::new().fill(Color32::from_rgb(30, 64, 44)).inner_margin(8.0).corner_radius(4.0).show(ui, |ui| {
-                    ui.horizontal(|ui| match estado {
-                        None => {
-                            ui.label(RichText::new(tr!(fmt "New version available ({v}).", "Hay una versión nueva ({v}).")).color(VERDE));
-                            if daw {
-                                ui.add_enabled(false, egui::Button::new(tr!("Update now", "Actualizar ahora")));
-                                ui.label(RichText::new(tr!("Close the DAW to update.", "Cierra el DAW para actualizar.")).color(AMARILLO));
-                            } else {
-                                empezar = ui
-                                    .button(RichText::new(tr!("Update now", "Actualizar ahora")).strong())
-                                    .on_hover_text(tr!(
-                                        "Windows will ask for permission: answer \"Yes\". Your settings are kept.",
-                                        "Windows te pedirá permiso: responde \"Sí\". Tu configuración se mantiene."
-                                    ))
-                                    .clicked();
+                ui.add_space(6.0);
+                banner(ui, p.ok_fondo, |ui| match estado {
+                    None => {
+                        ui.label(RichText::new(tr!(fmt "New version available ({v}).", "Hay una versión nueva ({v}).")).color(p.ok));
+                        if daw {
+                            ui.add_enabled(false, egui::Button::new(tr!("Update now", "Actualizar ahora")));
+                            ui.label(RichText::new(tr!("Close the DAW to update.", "Cierra el DAW para actualizar.")).color(p.aviso));
+                        } else {
+                            empezar = ui
+                                .button(RichText::new(tr!("Update now", "Actualizar ahora")).font(tema::fuerte(13.5)))
+                                .on_hover_text(tr!(
+                                    "Windows will ask for permission: answer \"Yes\". Your settings are kept.",
+                                    "Windows te pedirá permiso: responde \"Sí\". Tu configuración se mantiene."
+                                ))
+                                .clicked();
+                        }
+                        cerrar = ui.button(tr!("Not now", "Ahora no")).clicked();
+                    }
+                    Some(actualizar::Estado::Descargando { hecho, total }) => {
+                        ui.label(RichText::new(tr!(fmt "Downloading version {v}...", "Descargando la versión {v}...")).color(p.ok));
+                        let mb = hecho as f32 / 1_048_576.0;
+                        let barra = match total {
+                            Some(t) if t > 0 => {
+                                let tmb = t as f32 / 1_048_576.0;
+                                egui::ProgressBar::new(hecho as f32 / t as f32).text(tr!(fmt "{mb:.1} of {tmb:.1} MB", "{mb:.1} de {tmb:.1} MB"))
                             }
-                            cerrar = ui.button(tr!("Not now", "Ahora no")).clicked();
+                            _ => egui::ProgressBar::new(0.0).text(format!("{mb:.1} MB")).animate(true),
+                        };
+                        ui.add(barra.desired_width(220.0));
+                    }
+                    Some(actualizar::Estado::Abriendo) => {
+                        ui.label(
+                            RichText::new(tr!("Windows will ask for permission: answer \"Yes\".", "Windows te pedirá permiso: responde \"Sí\"."))
+                                .color(p.ok),
+                        );
+                    }
+                    Some(actualizar::Estado::Instalando) => {
+                        ui.label(
+                            RichText::new(tr!("Installing... Simple Matrix will restart.", "Instalando... Simple Matrix se vuelve a abrir sola."))
+                                .color(p.ok),
+                        );
+                        salir = true;
+                    }
+                    Some(actualizar::Estado::Error(m)) => {
+                        ui.label(RichText::new(m).color(p.aviso));
+                        empezar = ui.button(tr!("Retry", "Reintentar")).clicked();
+                        if ui.button(tr!("Download in browser", "Descargar con el navegador")).clicked() {
+                            abrir_link(&actualizar::link_descarga());
                         }
-                        Some(actualizar::Estado::Descargando { hecho, total }) => {
-                            ui.label(RichText::new(tr!(fmt "Downloading version {v}...", "Descargando la versión {v}...")).color(VERDE));
-                            let mb = hecho as f32 / 1_048_576.0;
-                            let barra = match total {
-                                Some(t) if t > 0 => {
-                                    let tmb = t as f32 / 1_048_576.0;
-                                    egui::ProgressBar::new(hecho as f32 / t as f32).text(tr!(fmt "{mb:.1} of {tmb:.1} MB", "{mb:.1} de {tmb:.1} MB"))
-                                }
-                                _ => egui::ProgressBar::new(0.0).text(format!("{mb:.1} MB")).animate(true),
-                            };
-                            ui.add(barra.desired_width(220.0));
-                        }
-                        Some(actualizar::Estado::Abriendo) => {
-                            ui.label(
-                                RichText::new(tr!("Windows will ask for permission: answer \"Yes\".", "Windows te pedirá permiso: responde \"Sí\"."))
-                                    .color(VERDE),
-                            );
-                        }
-                        Some(actualizar::Estado::Instalando) => {
-                            ui.label(
-                                RichText::new(tr!("Installing... Simple Matrix will restart.", "Instalando... Simple Matrix se vuelve a abrir sola."))
-                                    .color(VERDE),
-                            );
-                            salir = true;
-                        }
-                        Some(actualizar::Estado::Error(m)) => {
-                            ui.label(RichText::new(m).color(AMARILLO));
-                            empezar = ui.button(tr!("Retry", "Reintentar")).clicked();
-                            if ui.button(tr!("Download in browser", "Descargar con el navegador")).clicked() {
-                                abrir_link(&actualizar::link_descarga());
-                            }
-                            cerrar = ui.button(tr!("Not now", "Ahora no")).clicked();
-                        }
-                    });
+                        cerrar = ui.button(tr!("Not now", "Ahora no")).clicked();
+                    }
                 });
                 if empezar {
                     self.actualizando = Some(actualizar::actualizar(v.clone()));
@@ -1232,37 +1123,34 @@ impl eframe::App for App {
                 bandeja::salir_de_verdad();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            ui.add_space(6.0);
         });
 
-        // ---- Barra inferior: aplicar y ayuda
-        // Solo aparece si hay algo que avisar.
+        // ---- Barra inferior: solo aparece si hay algo que avisar.
         let hay_aviso = self.aviso.as_ref().is_some_and(|(_, _, t)| t.elapsed() < Duration::from_secs(5));
         let hay_deshacer = self.deshacer.as_ref().is_some_and(|(_, _, t)| t.elapsed() < Duration::from_secs(10));
         let abajo = self.ruta_pendiente() || !self.driver_ok || hay_aviso || hay_deshacer;
-        egui::TopBottomPanel::bottom("ayuda").show_animated(ctx, abajo, |ui| {
-            ui.add_space(6.0);
+        let marco_abajo = egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::symmetric(16, 8));
+        egui::TopBottomPanel::bottom("ayuda").frame(marco_abajo).show_separator_line(false).show_animated(ctx, abajo, |ui| {
             if self.ruta_pendiente() {
-                egui::Frame::new().fill(Color32::from_rgb(70, 58, 20)).inner_margin(8.0).corner_radius(4.0).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(tr!(
-                                "You changed channels or routes: the DAW has to restart its audio.",
-                                "Cambiaste canales o rutas: el DAW tiene que reiniciar el audio."
-                            ))
-                            .color(AMARILLO),
-                        );
-                        if ui.button(RichText::new(tr!("Apply in the DAW", "Aplicar en el DAW")).strong()).clicked() {
-                            self.guardar();
-                            if let Some(s) = self.shm {
-                                s.set_error("");
-                                s.reset_request.store(1, Ordering::Release);
-                            }
-                            self.avisar(tr!("Sent to the DAW.", "Pedido enviado al DAW.").into(), VERDE);
-                        }
-                    });
+                let mut aplicar = false;
+                banner(ui, p.aviso_fondo, |ui| {
+                    ui.label(
+                        RichText::new(tr!(
+                            "You changed channels or routes: the DAW has to restart its audio.",
+                            "Cambiaste canales o rutas: el DAW tiene que reiniciar el audio."
+                        ))
+                        .color(p.aviso),
+                    );
+                    aplicar = ui.button(RichText::new(tr!("Apply in the DAW", "Aplicar en el DAW")).font(tema::fuerte(13.5))).clicked();
                 });
-                ui.add_space(4.0);
+                if aplicar {
+                    self.guardar();
+                    if let Some(s) = self.shm {
+                        s.set_error("");
+                        s.reset_request.store(1, Ordering::Release);
+                    }
+                    self.avisar(tr!("Sent to the DAW.", "Pedido enviado al DAW.").into(), VERDE);
+                }
             }
             if !self.driver_ok {
                 ui.label(
@@ -1270,12 +1158,12 @@ impl eframe::App for App {
                         "The driver isn't installed. Run the Simple Matrix installer again.",
                         "El driver no está instalado. Vuelve a ejecutar el instalador de Simple Matrix."
                     ))
-                    .color(ROJO),
+                    .color(p.peligro),
                 );
             }
             if let Some((m, c, t)) = &self.aviso {
                 if t.elapsed() < Duration::from_secs(5) {
-                    ui.label(RichText::new(m).color(*c));
+                    ui.label(RichText::new(m).color(tono(*c, &p)));
                 }
             }
             let mut volver = false;
@@ -1283,7 +1171,7 @@ impl eframe::App for App {
                 if t.elapsed() < Duration::from_secs(10) {
                     ui.horizontal(|ui| {
                         ui.label(m);
-                        volver = ui.button(RichText::new(tr!("Undo", "Deshacer")).strong()).clicked();
+                        volver = ui.button(RichText::new(tr!("Undo", "Deshacer")).font(tema::fuerte(13.5))).clicked();
                     });
                 }
             }
@@ -1296,130 +1184,84 @@ impl eframe::App for App {
                     }
                 }
             }
-            ui.add_space(6.0);
         });
 
-        // ---- Contenido
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut refrescar = false;
-                let mut cambio_iface = false;
-
-                seccion(ui, tr!("1. Audio interface", "1. Interfaz de audio"), "", |ui| {
-                    ui.horizontal(|ui| {
-                        let i = &mut self.cfg.interfaz;
-                        let actual = match i.tipo {
-                            TipoInterfaz::Asio if i.asio.is_empty() => tr!("Choose your interface...", "Elige tu interfaz...").to_string(),
-                            TipoInterfaz::Asio => i.asio.clone(),
-                            TipoInterfaz::Windows => tr!("Windows device (no ASIO)", "Dispositivo de Windows (sin ASIO)").to_string(),
-                        };
-                        egui::ComboBox::from_id_salt("interfaz").width(340.0).selected_text(actual).show_ui(ui, |ui| {
-                            for n in &self.l.asio {
-                                let sel = i.tipo == TipoInterfaz::Asio && &i.asio == n;
-                                if ui.selectable_label(sel, n).clicked() && !sel {
-                                    i.tipo = TipoInterfaz::Asio;
-                                    i.asio = n.clone();
-                                    cambio_iface = true;
-                                }
-                            }
-                            ui.separator();
-                            let sel = i.tipo == TipoInterfaz::Windows;
-                            let t = tr!("Use a Windows device (no ASIO)", "Usar un dispositivo de Windows (sin ASIO)");
-                            if ui.selectable_label(sel, t).clicked() && !sel {
-                                i.tipo = TipoInterfaz::Windows;
-                                cambio_iface = true;
-                            }
-                        });
-                        if ui.button(tr!("Refresh devices", "Actualizar dispositivos")).clicked() {
-                            refrescar = true;
-                        }
-                    });
-
-                    if self.cfg.interfaz.tipo == TipoInterfaz::Windows {
-                        ui.horizontal(|ui| {
-                            let i = &mut self.cfg.interfaz;
-                            for (titulo, valor, lista, salt) in [
-                                (tr!("Input:", "Entrada:"), &mut i.entrada_windows, &self.l.caps, "win_in"),
-                                (tr!("Output:", "Salida:"), &mut i.salida_windows, &self.l.rends, "win_out"),
-                            ] {
-                                ui.label(titulo);
-                                let txt = if valor.is_empty() { tr!("Choose...", "Elige...").to_string() } else { valor.clone() };
-                                egui::ComboBox::from_id_salt(salt).width(280.0).selected_text(txt).show_ui(ui, |ui| {
-                                    for d in lista {
-                                        if ui.selectable_label(*valor == d.name, &d.name).clicked() && *valor != d.name {
-                                            *valor = d.name.clone();
-                                            cambio_iface = true;
-                                        }
-                                    }
-                                });
-                            }
-                        });
-                        ui.label(
-                            RichText::new(tr!(
-                                "Adds about 20-30 ms of latency. Use ASIO (or ASIO4ALL) if you can.",
-                                "Agrega unos 20-30 ms de latencia. Si puedes, usa ASIO (o ASIO4ALL)."
-                            ))
-                            .color(AMARILLO),
-                        );
-                    }
-
-                    let (a, b) = (self.cfg.interfaz.canales_entrada, self.cfg.interfaz.canales_salida);
-                    ui.label(RichText::new(tr!(fmt "{a} inputs · {b} outputs", "{a} entradas · {b} salidas")).weak());
-                    if let Some(e) = &self.probe_err {
-                        ui.label(RichText::new(e).color(AMARILLO));
-                    }
-                });
-
-                let n_in = self.cfg.interfaz.canales_entrada;
-                let n_out = self.cfg.interfaz.canales_salida;
-                let mut usar = None;
+        // ---- Contenido: entrada y salida del DAW, lado a lado si cabe.
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.fondo).inner_margin(16)).show(ctx, |ui| {
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let antes = self.cfg.clone();
+                let ancho = ui.available_width();
+                let dos = ancho >= 940.0;
+                let s_in = vista::Seccion {
+                    id: "entradas",
+                    titulo: tr!("DAW input", "Entrada al DAW"),
+                    sub: tr!("Each row is an input in your DAW", "Cada fila es una entrada en tu DAW"),
+                    entrada: true,
+                    n_iface: self.cfg.interfaz.canales_entrada,
+                    angosta: false,
+                };
+                let s_out = vista::Seccion {
+                    id: "salidas",
+                    titulo: tr!("DAW output", "Salida del DAW"),
+                    sub: tr!("The master is 1-2", "El máster es la 1-2"),
+                    entrada: false,
+                    n_iface: self.cfg.interfaz.canales_salida,
+                    angosta: dos,
+                };
+                let (mut p_in, mut p_out) = (vista::Pedidos::default(), vista::Pedidos::default());
+                let (cfg, l, iconos) = (&mut self.cfg, &self.l, &self.iconos);
+                let (met_in, met_out) = (&mut self.met_in, &mut self.met_out);
+                let (ab_in, ab_out) = (&mut self.abierta_in, &mut self.abierta_out);
+                if dos {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        let iz = ((ancho - 14.0) * 0.6).floor();
+                        ui.vertical(|ui| {
+                            ui.set_width(iz);
+                            p_in = vista::seccion(ui, &s_in, &mut cfg.entrada, l, met_in, iconos, ab_in);
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(ui.available_width());
+                            p_out = vista::seccion(ui, &s_out, &mut cfg.salida, l, met_out, iconos, ab_out);
+                        });
+                    });
+                } else {
+                    p_in = vista::seccion(ui, &s_in, &mut cfg.entrada, l, met_in, iconos, ab_in);
+                    ui.add_space(14.0);
+                    p_out = vista::seccion(ui, &s_out, &mut cfg.salida, l, met_out, iconos, ab_out);
+                }
+
                 let mut quitadas = vec![];
-                let sub = tr!("Each row is an input in your DAW.", "Cada fila es una entrada en tu DAW.");
-                seccion(ui, tr!("2. DAW input", "2. Entrada al DAW"), sub, |ui| {
-                    let (u, quitada) = filas_ui(ui, "entradas", &mut self.cfg.entrada, true, n_in, &self.l, &mut self.met_in, &self.iconos);
-                    usar = u;
-                    quitadas.extend(quitada.map(|(_, n)| n));
-                });
-                let sub = tr!("Each row is an output in your DAW. The master is 1-2.", "Cada fila es una salida de tu DAW. El máster es la 1-2.");
-                seccion(ui, tr!("3. DAW output", "3. Salida del DAW"), sub, |ui| {
-                    let (_, quitada) = filas_ui(ui, "salidas", &mut self.cfg.salida, false, n_out, &self.l, &mut self.met_out, &self.iconos);
-                    if let Some((q, nombre)) = quitada {
-                        quitadas.push(nombre);
-                        // Corregir los envíos elegidos a mano.
-                        for f in self.cfg.entrada.iter_mut() {
-                            if let Some(v) = &mut f.envios {
-                                v.retain(|&j| j != q);
-                                for j in v.iter_mut() {
-                                    if *j > q {
-                                        *j -= 1;
-                                    }
+                quitadas.extend(p_in.quitada.map(|(_, n)| n));
+                if let Some((q, nombre)) = p_out.quitada {
+                    quitadas.push(nombre);
+                    // Corregir los envíos elegidos a mano.
+                    for f in self.cfg.entrada.iter_mut() {
+                        if let Some(v) = &mut f.envios {
+                            v.retain(|&j| j != q);
+                            for j in v.iter_mut() {
+                                if *j > q {
+                                    *j -= 1;
                                 }
                             }
                         }
                     }
-                });
+                }
                 if let Some(nombre) = quitadas.first() {
                     let nombre = if nombre.trim().is_empty() { tr!("a row", "una fila").to_string() } else { format!("\"{nombre}\"") };
                     self.deshacer = Some((tr!(fmt "You removed {nombre}.", "Quitaste {nombre}."), antes, Instant::now()));
                 }
-
-                if let Some(id) = usar {
+                if let Some(id) = p_in.usar_salida {
                     match devices::set_default_render(&id) {
                         Ok(()) => self.avisar(tr!("Done: Windows sound now goes into the DAW.", "Listo: ahora el sonido de Windows entra al DAW.").into(), VERDE),
                         Err(e) => self.avisar(e, ROJO),
                     }
                     self.l.default_out = devices::default_render();
                 }
-                if refrescar {
-                    self.l = Listas::cargar();
-                    self.driver_ok = asio::driver_installed();
-                    self.actualizar_canales();
-                } else if cambio_iface {
-                    self.actualizar_canales();
-                }
             });
         });
+
+        bordes_ventana(ctx, &p);
 
         // ---- Guía del DAW (oculta hasta que se pide con el botón de arriba)
         if self.guia {
@@ -1463,6 +1305,121 @@ impl eframe::App for App {
                 }
             }
         }
+    }
+}
+
+/// El logo: una matriz de 3x3 con la diagonal encendida.
+fn logo(ui: &mut egui::Ui, p: &tema::Paleta) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 8.0, p.acento);
+    let celda = 4.0;
+    let paso = 5.5;
+    let inicio = r.center() - egui::vec2(paso, paso);
+    for f in 0..3 {
+        for c in 0..3 {
+            let centro = inicio + egui::vec2(c as f32 * paso, f as f32 * paso);
+            let a = if f == c { 255 } else { 110 };
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(centro, egui::vec2(celda, celda)),
+                1.0,
+                Color32::from_rgba_unmultiplied(255, 255, 255, a),
+            );
+        }
+    }
+}
+
+/// Minimizar, maximizar y cerrar (dibujados), de derecha a izquierda.
+fn controles_ventana(ui: &mut egui::Ui, p: &tema::Paleta) {
+    use egui::{pos2, vec2, Sense, Stroke, ViewportCommand};
+    let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+    let col = p.texto;
+    let boton = |ui: &mut egui::Ui, cerrar: bool, tip: &str| {
+        let (r, resp) = ui.allocate_exact_size(vec2(38.0, 30.0), Sense::click());
+        if resp.hovered() {
+            let fondo = if cerrar { Color32::from_rgb(196, 43, 28) } else { ui.visuals().widgets.hovered.bg_fill };
+            ui.painter().rect_filled(r, 6.0, fondo);
+        }
+        let c = if cerrar && resp.hovered() { Color32::WHITE } else { col };
+        (r.center(), c, resp.on_hover_text(tip))
+    };
+    let s = |c| Stroke::new(1.2_f32, c);
+    // Cerrar
+    let (m, c, r) = boton(ui, true, tr!("Close", "Cerrar"));
+    ui.painter().line_segment([m + vec2(-5.0, -5.0), m + vec2(5.0, 5.0)], s(c));
+    ui.painter().line_segment([m + vec2(-5.0, 5.0), m + vec2(5.0, -5.0)], s(c));
+    if r.clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+    }
+    // Maximizar / restaurar
+    let (m, c, r) = boton(ui, false, if max { tr!("Restore", "Restaurar") } else { tr!("Maximize", "Maximizar") });
+    if max {
+        ui.painter().rect_stroke(egui::Rect::from_center_size(m + vec2(-1.5, 1.5), vec2(8.0, 8.0)), 1.0, s(c), egui::StrokeKind::Middle);
+        ui.painter().line(vec![m + vec2(-2.0, -4.5), m + vec2(4.5, -4.5), m + vec2(4.5, 2.0)], s(c));
+    } else {
+        ui.painter().rect_stroke(egui::Rect::from_center_size(m, vec2(10.0, 10.0)), 1.0, s(c), egui::StrokeKind::Middle);
+    }
+    if r.clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!max));
+    }
+    // Minimizar
+    let (m, c, r) = boton(ui, false, tr!("Minimize", "Minimizar"));
+    ui.painter().line_segment([pos2(m.x - 5.0, m.y), pos2(m.x + 5.0, m.y)], s(c));
+    if r.clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+}
+
+/// Sin la barra de Windows, los bordes para cambiar el tamaño los maneja la ventana, y se
+/// dibuja una línea fina alrededor para que se distinga del escritorio.
+fn bordes_ventana(ctx: &egui::Context, p: &tema::Paleta) {
+    use egui::{CursorIcon as C, ResizeDirection as D};
+    let pantalla = ctx.screen_rect();
+    let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    if !max {
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("borde")))
+            .rect_stroke(pantalla, 0.0, egui::Stroke::new(1.0_f32, p.borde), egui::StrokeKind::Inside);
+    }
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    if max {
+        return;
+    }
+    let g = 6.0;
+    let (iz, de) = (pos.x - pantalla.left() < g, pantalla.right() - pos.x < g);
+    let (ar, ab) = (pos.y - pantalla.top() < g, pantalla.bottom() - pos.y < g);
+    let dir = match (iz, de, ar, ab) {
+        (true, _, true, _) => Some((D::NorthWest, C::ResizeNorthWest)),
+        (_, true, true, _) => Some((D::NorthEast, C::ResizeNorthEast)),
+        (true, _, _, true) => Some((D::SouthWest, C::ResizeSouthWest)),
+        (_, true, _, true) => Some((D::SouthEast, C::ResizeSouthEast)),
+        (true, ..) => Some((D::West, C::ResizeWest)),
+        (_, true, ..) => Some((D::East, C::ResizeEast)),
+        (_, _, true, _) => Some((D::North, C::ResizeNorth)),
+        (.., true) => Some((D::South, C::ResizeSouth)),
+        _ => None,
+    };
+    if let Some((d, c)) = dir {
+        ctx.set_cursor_icon(c);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
+        }
+    }
+}
+
+/// Franja de aviso (versión nueva, cambios sin aplicar...).
+fn banner(ui: &mut egui::Ui, fondo: Color32, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(fondo).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(add);
+    });
+}
+
+/// Los colores de aviso guardados (VERDE, AMARILLO, ROJO) en el tema actual.
+fn tono(c: Color32, p: &tema::Paleta) -> Color32 {
+    match c {
+        VERDE => p.ok,
+        AMARILLO => p.aviso,
+        ROJO => p.peligro,
+        c => c,
     }
 }
 

@@ -65,7 +65,7 @@ pub fn globo(titulo: &str, texto: &str) {
 }
 
 /// La ventana de Simple Matrix de este proceso (la de egui).
-fn ventana_principal() -> Option<HWND> {
+pub fn ventana_principal() -> Option<HWND> {
     static PRINCIPAL: AtomicIsize = AtomicIsize::new(0);
     let h = PRINCIPAL.load(Ordering::Relaxed);
     if h != 0 && unsafe { IsWindow(HWND(h as _)).as_bool() } {

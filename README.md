@@ -92,6 +92,19 @@ como artefacto del workflow, sin publicar release.
   - Si se abre una segunda copia, le pide a la primera que muestre su ventana.
   - Al recibir `WM_ENDSESSION` (Windows se apaga, o el instalador cierra la app) sale de inmediato.
     El instalador lo usa para cerrar la copia en segundo plano antes de instalar o desinstalar.
+- **La ventana** (`app/src/tema.rs`, `app/src/vista.rs`):
+  - Tema oscuro y claro (sigue a Windows, o el que se elija en Opciones: valor `Tema` en
+    `HKCU\Software\Simple Matrix`). Fuentes Segoe UI, Segoe UI Semibold y Segoe UI Symbol, leídas
+    de `C:\Windows\Fonts` (si faltan, quedan las de egui).
+  - Fondo translúcido: acrílico (`DWMWA_SYSTEMBACKDROP_TYPE`) en Windows 11 22H2+, y
+    `SetWindowCompositionAttribute` con `ACCENT_ENABLE_BLURBEHIND` en Windows 10. Si falla, los
+    colores quedan sólidos.
+  - Sin la barra de título de Windows (`with_decorations(false)`): con el fondo translúcido de
+    Windows 10 se dibuja mal. La barra de arriba hace de barra de título (arrastrar, doble clic,
+    minimizar/maximizar/cerrar) y los bordes cambian el tamaño con `ViewportCommand::BeginResize`.
+  - Redibujo: 30 por segundo solo mientras los medidores se mueven; 150 ms con el DAW sonando en
+    silencio o un cambio sin guardar; 500 ms el resto del tiempo (además de cada movimiento del
+    mouse). Pocos tamaños de letra, porque cada uno ocupa memoria en el atlas de egui.
 - **Idiomas** (`common/src/idioma.rs`): inglés (principal) y español. Se usa el idioma de Windows
   (`GetUserDefaultUILanguage`), salvo que se elija otro en Opciones (`Idioma` = `en`/`es` en
   `HKCU\Software\Simple Matrix`; el driver lee lo mismo para sus avisos).
