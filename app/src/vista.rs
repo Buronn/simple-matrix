@@ -219,8 +219,49 @@ fn segmentado(ui: &mut egui::Ui, opciones: &[&str], actual: usize, p: &Paleta) -
 // ---------------------------------------------------------------------------
 // Menú "de dónde viene / a dónde va"
 
+/// Las aplicaciones que están usando el audio, para elegir una. Devuelve true si se eligió.
+fn lista_apps(ui: &mut egui::Ui, f: &mut Fila, l: &Listas, iconos: &Iconos) -> bool {
+    let mut listo = false;
+    if l.apps.is_empty() {
+        ui.label(RichText::new(tr!("No app is playing audio right now.", "Ninguna aplicación está sonando ahora.")).weak().small());
+    }
+    for a in &l.apps {
+        ui.horizontal(|ui| {
+            match iconos.get(&a.exe).and_then(|t| t.as_ref()) {
+                Some(t) => {
+                    ui.add(egui::Image::new(t).fit_to_exact_size(vec2(18.0, 18.0)));
+                }
+                None => {
+                    ui.add_space(26.0);
+                }
+            }
+            let sel = f.tipo == Tipo::App && f.dispositivo == a.exe;
+            let txt = if a.sonando { format!("{}  ({})", a.nombre, tr!("playing", "sonando")) } else { a.nombre.clone() };
+            if ui.selectable_label(sel, txt).clicked() {
+                let generico = f.nombre.is_empty()
+                    || ["Entrada", "Aplicación", "Input", "App"].iter().any(|g| f.nombre.starts_with(g))
+                    || (f.tipo == Tipo::App && f.nombre == nombre_app(&f.dispositivo, l));
+                f.tipo = Tipo::App;
+                f.dispositivo = a.exe.clone();
+                f.canal = 1;
+                f.estereo = true;
+                if generico {
+                    f.nombre = a.nombre.clone();
+                }
+                listo = true;
+            }
+        });
+    }
+    listo
+}
+
 /// Devuelve true si se eligió algo (para cerrar el menú).
 fn menu_ruta(ui: &mut egui::Ui, f: &mut Fila, entrada: bool, n_iface: usize, l: &Listas, iconos: &Iconos) -> bool {
+    if entrada && f.tipo == Tipo::App {
+        // Fila de "Compartir una aplicación": solo las aplicaciones.
+        ui.label(RichText::new(tr!("Choose the app to share", "Elige la aplicación que quieres compartir")).small().weak());
+        return lista_apps(ui, f, l, iconos);
+    }
     let mut listo = false;
     let titulo = |ui: &mut egui::Ui, t: &str| {
         ui.add_space(2.0);
@@ -258,36 +299,7 @@ fn menu_ruta(ui: &mut egui::Ui, f: &mut Fila, entrada: bool, n_iface: usize, l: 
         }
         ui.separator();
         titulo(ui, tr!("One app (only its sound)", "Una aplicación (solo su sonido)"));
-        if l.apps.is_empty() {
-            ui.label(RichText::new(tr!("No app is playing audio right now.", "Ninguna aplicación está sonando ahora.")).weak().small());
-        }
-        for a in &l.apps {
-            ui.horizontal(|ui| {
-                match iconos.get(&a.exe).and_then(|t| t.as_ref()) {
-                    Some(t) => {
-                        ui.add(egui::Image::new(t).fit_to_exact_size(vec2(18.0, 18.0)));
-                    }
-                    None => {
-                        ui.add_space(26.0);
-                    }
-                }
-                let sel = f.tipo == Tipo::App && f.dispositivo == a.exe;
-                let txt = if a.sonando { format!("{}  ({})", a.nombre, tr!("playing", "sonando")) } else { a.nombre.clone() };
-                if ui.selectable_label(sel, txt).clicked() {
-                    let generico = f.nombre.is_empty()
-                        || ["Entrada", "Aplicación", "Input", "App"].iter().any(|g| f.nombre.starts_with(g))
-                        || (f.tipo == Tipo::App && f.nombre == nombre_app(&f.dispositivo, l));
-                    f.tipo = Tipo::App;
-                    f.dispositivo = a.exe.clone();
-                    f.canal = 1;
-                    f.estereo = true;
-                    if generico {
-                        f.nombre = a.nombre.clone();
-                    }
-                    listo = true;
-                }
-            });
-        }
+        listo |= lista_apps(ui, f, l, iconos);
     } else {
         titulo(ui, tr!("Windows outputs", "Salidas de Windows"));
         for d in &l.rends {
