@@ -113,6 +113,9 @@ struct App {
     config_perdida_visto: bool,
     /// Búsqueda de versión nueva en curso, y su resultado ("1.2.0").
     busqueda: Option<Receiver<Option<String>>>,
+    /// Cuándo se buscó la última versión (se vuelve a buscar cada 3 horas: la app puede
+    /// quedar abierta días en segundo plano).
+    buscado_at: Instant,
     version_nueva: Option<String>,
     /// Actualización en curso (descarga e instalador).
     actualizando: Option<std::sync::Arc<std::sync::Mutex<actualizar::Estado>>>,
@@ -197,6 +200,7 @@ impl App {
             apps_at: Instant::now(),
             config_perdida,
             config_perdida_visto: false,
+            buscado_at: Instant::now(),
             busqueda: Some({
                 std::thread::spawn(actualizar::limpiar_descargas);
                 actualizar::buscar()
@@ -935,6 +939,26 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Versión nueva: al abrir y cada 3 horas, también en segundo plano.
+        if self.busqueda.is_none()
+            && self.version_nueva.is_none()
+            && self.buscado_at.elapsed() > Duration::from_secs(3 * 3600)
+        {
+            self.buscado_at = Instant::now();
+            self.busqueda = Some(actualizar::buscar());
+        }
+        if let Some(rx) = &self.busqueda {
+            if let Ok(v) = rx.try_recv() {
+                if let (Some(n), true) = (&v, bandeja::en_segundo_plano() || self.ocultar) {
+                    bandeja::globo(
+                        &format!("Hay una versión nueva de Simple Matrix ({n})"),
+                        "Haz clic aquí y presiona \"Actualizar ahora\".",
+                    );
+                }
+                self.version_nueva = v;
+                self.busqueda = None;
+            }
+        }
         // En segundo plano (ventana minimizada y escondida, ver bandeja.rs): dibujar lo mínimo.
         if bandeja::en_segundo_plano() {
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -966,12 +990,6 @@ impl eframe::App for App {
         self.leer_driver();
         self.refrescar_apps(ctx);
         ctx.request_repaint_after(Duration::from_millis(if self.ocultar { 0 } else { 33 }));
-        if let Some(rx) = &self.busqueda {
-            if let Ok(v) = rx.try_recv() {
-                self.version_nueva = v;
-                self.busqueda = None;
-            }
-        }
 
         // ---- Barra superior: estado
         egui::TopBottomPanel::top("estado").show(ctx, |ui| {

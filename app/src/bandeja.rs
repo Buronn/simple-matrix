@@ -246,7 +246,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     match msg {
         WM_ICONO => {
             match lp.0 as u32 {
-                WM_LBUTTONUP => mostrar_ventana(),
+                // Clic en el ícono, o en un globo (por ejemplo, el de versión nueva).
+                m if m == WM_LBUTTONUP || m == NIN_BALLOONUSERCLICK => mostrar_ventana(),
                 WM_RBUTTONUP | WM_CONTEXTMENU => menu(h),
                 _ => {}
             }
