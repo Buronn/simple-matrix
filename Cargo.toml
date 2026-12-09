@@ -4,7 +4,7 @@ members = ["common", "driver", "app"]
 
 # Versión de Simple Matrix: la única que hay que cambiar (ver README, "Versiones").
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
