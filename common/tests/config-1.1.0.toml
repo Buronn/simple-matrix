@@ -1,0 +1,79 @@
+# Simple Matrix - este archivo lo maneja la aplicación Simple Matrix.
+
+# Configuración de ejemplo con el formato de la versión 1.1.0.
+# La usa el test `carga_configuracion_1_1_0` (common/src/config.rs): no la cambies,
+# si una versión nueva no puede leerla, rompe la configuración de los usuarios.
+
+daw = "reaper"
+
+[interfaz]
+tipo = "asio"
+asio = "Focusrite USB ASIO"
+entrada_windows = ""
+salida_windows = ""
+canales_entrada = 2
+canales_salida = 4
+
+[[entrada]]
+nombre = "Guitarra"
+estereo = false
+tipo = "interfaz"
+canal = 1
+dispositivo = ""
+volumen_db = 0.0
+mute = false
+
+[[entrada]]
+nombre = "Micrófono USB"
+estereo = false
+tipo = "dispositivo"
+canal = 1
+dispositivo = "Micrófono (Blue Yeti)"
+volumen_db = -6.0
+mute = false
+
+[[entrada]]
+nombre = "Audio de la PC"
+estereo = true
+tipo = "windows"
+canal = 1
+dispositivo = "Steam Streaming Speakers"
+volumen_db = 0.0
+mute = true
+
+[[entrada]]
+nombre = "Spotify"
+estereo = true
+tipo = "app"
+canal = 1
+dispositivo = "spotify.exe"
+volumen_db = -3.0
+mute = false
+envios = [0, 1]
+
+[[entrada]]
+nombre = "Entrada 5"
+estereo = false
+tipo = "nada"
+canal = 1
+dispositivo = ""
+volumen_db = 0.0
+mute = false
+
+[[salida]]
+nombre = "Monitores"
+estereo = true
+tipo = "interfaz"
+canal = 1
+dispositivo = ""
+volumen_db = 0.0
+mute = false
+
+[[salida]]
+nombre = "Discord"
+estereo = true
+tipo = "dispositivo"
+canal = 1
+dispositivo = "CABLE Input (VB-Audio Virtual Cable)"
+volumen_db = 0.0
+mute = false

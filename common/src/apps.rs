@@ -77,8 +77,11 @@ fn descripcion(ruta: &str) -> Option<String> {
         for l in idiomas {
             let q: Vec<u16> = format!("\\StringFileInfo\\{l}\\FileDescription\0").encode_utf16().collect();
             if VerQueryValueW(data.as_ptr() as *const _, PCWSTR(q.as_ptr()), &mut ptr, &mut len).as_bool() && len > 1 {
-                let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr as *const u16, len as usize - 1));
-                let s = s.trim().trim_end_matches('\0').to_string();
+                // Algunos ejecutables (Spotify) informan un largo mayor: cortar en el primer \0.
+                let t = std::slice::from_raw_parts(ptr as *const u16, len as usize);
+                let fin = t.iter().position(|&c| c == 0).unwrap_or(t.len());
+                let s = String::from_utf16_lossy(&t[..fin]);
+                let s = s.trim().to_string();
                 if !s.is_empty() {
                     return Some(s);
                 }

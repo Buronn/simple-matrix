@@ -46,5 +46,13 @@ SI ALGO NO SUENA
 Revisa el aviso en la parte de arriba de la ventana, o el archivo
 %APPDATA%\SimpleMatrix\log.txt
 
+Si le pides ayuda a alguien, presiona "Copiar informe para pedir ayuda"
+(abajo a la derecha) y pégalo (Ctrl+V) en el chat. Lleva tu versión de
+Windows, tus dispositivos, tu configuración y los últimos avisos.
+
+Si Simple Matrix no puede leer tu configuración (por ejemplo, después
+de volver a una versión vieja), empieza con una nueva y te avisa. La
+anterior queda guardada como config.toml.viejo en la misma carpeta.
+
 Windows puede mostrar un aviso de SmartScreen al instalar, porque el
 programa no tiene firma digital: "Más información" > "Ejecutar de todas formas".

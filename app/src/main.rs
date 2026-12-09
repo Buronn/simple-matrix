@@ -115,6 +115,10 @@ struct App {
     probe_err: Option<String>,
     iconos: HashMap<String, Option<egui::TextureHandle>>,
     apps_at: Instant,
+    /// La configuración guardada no se pudo leer (motivo técnico, va en el informe).
+    config_perdida: Option<String>,
+    /// El usuario ya cerró el aviso de configuración perdida.
+    config_perdida_visto: bool,
 }
 
 /// Elige una interfaz razonable la primera vez (evita drivers virtuales o genéricos).
@@ -132,7 +136,8 @@ impl App {
     fn new(cc: &eframe::CreationContext) -> App {
         cc.egui_ctx.set_zoom_factor(1.1);
         let primera_vez = config::path().map(|p| !p.exists()).unwrap_or(true);
-        let mut cfg = config::load();
+        let (mut cfg, config_perdida) = config::load_app();
+        let primera_vez = primera_vez || config_perdida.is_some();
         let l = Listas::cargar();
         if primera_vez && cfg.interfaz.asio.is_empty() {
             cfg.interfaz.asio = elegir_interfaz(&l.asio);
@@ -154,6 +159,8 @@ impl App {
             probe_err: None,
             iconos: HashMap::new(),
             apps_at: Instant::now(),
+            config_perdida,
+            config_perdida_visto: false,
         };
         if app.cfg.daw.is_empty() {
             app.cfg.daw = adivinar_daw();
@@ -275,6 +282,55 @@ impl App {
         }
     }
 
+    /// Texto para pegar en un chat cuando algo no suena: versión, estado, configuración y log.
+    fn informe(&self) -> String {
+        let mut t = format!("Simple Matrix v{}\n", env!("CARGO_PKG_VERSION"));
+        t += &format!("Windows: {}\n", version_windows());
+        t += &format!("Driver instalado: {}\n", if self.driver_ok { "sí" } else { "no" });
+        let estado = match self.shm {
+            Some(s) if self.sonando() => format!(
+                "sonando en el DAW, {} Hz, buffer {}",
+                s.sample_rate.load(Ordering::Relaxed),
+                s.buffer_size.load(Ordering::Relaxed)
+            ),
+            _ if self.daw_cargado() => "el DAW cargó el driver (detenido)".into(),
+            _ => "ningún DAW usa el driver".into(),
+        };
+        t += &format!("Estado: {estado}\n");
+        if let Some(s) = self.shm {
+            let e = s.error();
+            if !e.is_empty() {
+                t += &format!("Aviso del driver: {e}\n");
+            }
+        }
+        if self.ruta_pendiente() {
+            t += "Hay cambios sin aplicar en el DAW\n";
+        }
+        if let Some(e) = &self.probe_err {
+            t += &format!("{e}\n");
+        }
+        if let Some(e) = &self.config_perdida {
+            t += &format!("La configuración anterior no se pudo leer (quedó en config.toml.viejo): {e}\n");
+        }
+        t += &format!("Drivers ASIO: {}\n", self.l.asio.join(", "));
+        let nombres = |l: &[Dev]| l.iter().map(|d| d.name.as_str()).collect::<Vec<_>>().join(", ");
+        t += &format!("Entradas de Windows: {}\n", nombres(&self.l.caps));
+        t += &format!("Salidas de Windows: {}\n", nombres(&self.l.rends));
+        let cfg = config::to_text(&self.cfg);
+        t += &format!("\n--- config.toml ---\n{cfg}");
+        let log = config::dir().and_then(|d| std::fs::read_to_string(d.join("log.txt")).ok()).unwrap_or_default();
+        let lineas: Vec<&str> = log.trim_start_matches('\u{feff}').lines().collect();
+        t += "\n--- log.txt (últimas líneas) ---\n";
+        if lineas.is_empty() {
+            t += "(vacío)\n";
+        }
+        for l in &lineas[lineas.len().saturating_sub(40)..] {
+            t += l;
+            t += "\n";
+        }
+        t
+    }
+
     fn ruta_pendiente(&self) -> bool {
         let Some(s) = self.shm else { return false };
         let h = s.routing_hash.load(Ordering::Relaxed);
@@ -292,6 +348,26 @@ impl Drop for App {
 
 // ---------------------------------------------------------------------------
 // Dibujo
+
+/// Por ejemplo "Windows 10 Pro 22H2 (compilación 19045)".
+fn version_windows() -> String {
+    let k = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let Ok(k) = k else { return "desconocido".into() };
+    let leer = |n: &str| k.get_value::<String, _>(n).unwrap_or_default();
+    let build = leer("CurrentBuild");
+    let mut nombre = leer("ProductName");
+    // Windows 11 sigue diciendo "Windows 10" en el registro.
+    if build.parse::<u32>().unwrap_or(0) >= 22000 {
+        nombre = nombre.replacen("Windows 10", "Windows 11", 1);
+    }
+    format!("{nombre} {} (compilación {build})", leer("DisplayVersion"))
+}
+
+fn abrir_carpeta() {
+    if let Some(d) = config::dir() {
+        let _ = std::process::Command::new("explorer.exe").arg(d).spawn();
+    }
+}
 
 fn medidor(ui: &mut egui::Ui, v: f32) {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(90.0, 12.0), egui::Sense::hover());
@@ -675,6 +751,27 @@ impl eframe::App for App {
                     ui.label(RichText::new(format!("Aviso del driver: {e}")).color(AMARILLO));
                 }
             }
+            let mut entendido = false;
+            if self.config_perdida.is_some() && !self.config_perdida_visto {
+                egui::Frame::new().fill(Color32::from_rgb(70, 58, 20)).inner_margin(8.0).corner_radius(4.0).show(ui, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "No pude leer tu configuración anterior, así que empezamos con una nueva. \
+                             La anterior quedó guardada como config.toml.viejo, por si alguien te ayuda a recuperarla.",
+                        )
+                        .color(AMARILLO),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Abrir carpeta").clicked() {
+                            abrir_carpeta();
+                        }
+                        entendido = ui.button("Entendido").clicked();
+                    });
+                });
+            }
+            if entendido {
+                self.config_perdida_visto = true;
+            }
             ui.add_space(6.0);
         });
 
@@ -705,10 +802,23 @@ impl eframe::App for App {
                     ui.label(RichText::new(m).color(*c));
                 }
             }
-            ui.label(
-                RichText::new("En tu DAW elige el driver ASIO \"Simple Matrix\". El volumen y el mute se aplican al instante; los cambios se guardan solos.")
-                    .weak(),
-            );
+            let mut copiar = false;
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("En tu DAW elige el driver ASIO \"Simple Matrix\". El volumen y el mute se aplican al instante; los cambios se guardan solos.")
+                        .weak(),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    copiar = ui
+                        .button("Copiar informe para pedir ayuda")
+                        .on_hover_text("Copia tu configuración y lo que pasó, para pegarlo en un chat con quien te ayuda")
+                        .clicked();
+                });
+            });
+            if copiar {
+                ctx.copy_text(self.informe());
+                self.avisar("Informe copiado. Pégalo (Ctrl+V) en el chat con quien te ayuda.".into(), VERDE);
+            }
             ui.add_space(6.0);
         });
 

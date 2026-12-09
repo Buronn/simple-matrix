@@ -29,7 +29,7 @@ Necesitas Rust (toolchain MSVC) e [Inno Setup 6](https://jrsoftware.org/isinfo.p
 
 ```powershell
 .\build.ps1             # cargo build --release + instalador
-cargo test --release    # simulación de deriva de reloj
+cargo test --release    # deriva de reloj y compatibilidad (config.toml, memoria compartida)
 ```
 
 Resultado: `dist\SimpleMatrix-Setup.exe`. El runtime de C va enlazado estático
@@ -67,3 +67,8 @@ como artefacto del workflow, sin publicar release.
 - La app y el driver se comunican por memoria compartida (`Local\SimpleMatrix_v1`):
   medidores, volumen/mute en vivo y "Aplicar en el DAW" (`kAsioResetRequest`).
 - Configuración: `%APPDATA%\SimpleMatrix\config.toml`. Log: `%APPDATA%\SimpleMatrix\log.txt`.
+  - Si `config.toml` no se puede leer, el driver usa la predeterminada sin tocar el archivo
+    (así un driver viejo no rompe la configuración de una app nueva). La app lo renombra a
+    `config.toml.viejo` y avisa en la ventana.
+  - `common/tests/config-1.1.0.toml` es una configuración de la 1.1.0 que los tests cargan
+    siempre: no la cambies. Si una versión nueva cambia el formato, agrega otro archivo.

@@ -212,19 +212,163 @@ pub fn path() -> Option<PathBuf> {
 
 const HEADER: &str = "# Simple Matrix - este archivo lo maneja la aplicación Simple Matrix.\n\n";
 
-/// Carga la configuración. Si no existe (o es de una versión vieja), usa la predeterminada.
-pub fn load() -> Config {
-    let Some(p) = path() else { return Config::default() };
-    match std::fs::read_to_string(&p) {
-        Ok(txt) => match toml::from_str::<Config>(&txt) {
-            Ok(c) => c,
-            Err(_) => {
-                let _ = std::fs::rename(&p, p.with_extension("toml.viejo"));
-                Config::default()
-            }
-        },
-        Err(_) => Config::default(),
+/// Lee el texto de un `config.toml`.
+pub fn parse(txt: &str) -> Result<Config, String> {
+    let mut c = toml::from_str::<Config>(txt).map_err(|e| e.to_string())?;
+    // Hasta la 1.1.0, el nombre de algunas aplicaciones quedaba con basura después de un \0
+    // ("Spotify\0...File"). La app y el driver lo limpian igual, así coincide el routing_hash.
+    for f in c.entrada.iter_mut().chain(c.salida.iter_mut()) {
+        if let Some(i) = f.nombre.find('\0') {
+            f.nombre.truncate(i);
+        }
     }
+    Ok(c)
+}
+
+/// Carga la configuración (para el driver). Si no existe o no se puede leer, usa la
+/// predeterminada sin tocar el archivo: de eso se encarga la app (ver `load_app`).
+/// Así un driver viejo cargado en el DAW no borra la configuración de una app más nueva.
+pub fn load() -> Config {
+    path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|txt| parse(&txt).ok())
+        .unwrap_or_default()
+}
+
+/// Carga la configuración (para la app). Si el archivo existe pero no se puede leer, lo guarda
+/// como `config.toml.viejo`, usa la predeterminada y devuelve el motivo para avisarle al usuario.
+pub fn load_app() -> (Config, Option<String>) {
+    let Some(p) = path() else { return (Config::default(), None) };
+    let Ok(txt) = std::fs::read_to_string(&p) else { return (Config::default(), None) };
+    match parse(&txt) {
+        Ok(c) => (c, None),
+        Err(e) => {
+            let viejo = p.with_extension("toml.viejo");
+            let _ = std::fs::rename(&p, &viejo);
+            (Config::default(), Some(e))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Configuración guardada por la versión 1.1.0. Tiene que seguir cargando igual siempre.
+    const V1_1_0: &str = include_str!("../tests/config-1.1.0.toml");
+
+    #[test]
+    fn carga_configuracion_1_1_0() {
+        let c = parse(V1_1_0).expect("la configuración 1.1.0 tiene que cargar");
+        assert_eq!(c.interfaz.tipo, TipoInterfaz::Asio);
+        assert_eq!(c.interfaz.asio, "Focusrite USB ASIO");
+        assert_eq!((c.interfaz.canales_entrada, c.interfaz.canales_salida), (2, 4));
+        assert_eq!(c.daw, "reaper");
+
+        let tipos: Vec<Tipo> = c.entrada.iter().map(|f| f.tipo).collect();
+        assert_eq!(tipos, [Tipo::Interfaz, Tipo::Dispositivo, Tipo::Windows, Tipo::App, Tipo::Nada]);
+        assert_eq!(c.entrada[0].nombre, "Guitarra");
+        assert_eq!(c.entrada[1].volumen_db, -6.0);
+        assert!(c.entrada[2].mute);
+        assert_eq!(c.entrada[3].dispositivo, "spotify.exe");
+        assert_eq!(c.entrada[3].envios, Some(vec![0, 1]));
+        assert_eq!(c.entrada[0].envios, None);
+
+        assert_eq!(c.salida.len(), 2);
+        assert_eq!(c.salida[1].tipo, Tipo::Dispositivo);
+        assert_eq!(c.salida[1].dispositivo, "CABLE Input (VB-Audio Virtual Cable)");
+
+        // Lo que ve el DAW: 1 + 1 + 2 + 2 + 1 entradas.
+        let canales = expandir(&c.entrada, true);
+        assert_eq!(canales.len(), 7);
+        assert_eq!(canales[0].ruta, Ruta::Interfaz(0));
+        assert_eq!(canales[4].nombre, "Spotify L");
+        assert_eq!(canales[4].ruta, Ruta::App("spotify.exe".into(), 0));
+    }
+
+    #[test]
+    fn tipo_interfaz_windows_carga() {
+        let c = parse(
+            "[interfaz]\ntipo = \"windows\"\nentrada_windows = \"Micrófono (USB)\"\nsalida_windows = \"Altavoces\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.interfaz.tipo, TipoInterfaz::Windows);
+        assert_eq!(c.interfaz.entrada_windows, "Micrófono (USB)");
+    }
+
+    #[test]
+    fn campos_que_faltan_usan_el_valor_predeterminado() {
+        let c = parse("[[entrada]]\nnombre = \"Voz\"\ntipo = \"interfaz\"\n").unwrap();
+        assert_eq!(c.entrada.len(), 1);
+        let f = &c.entrada[0];
+        assert_eq!((f.canal, f.estereo, f.volumen_db, f.mute), (1, false, 0.0, false));
+        assert_eq!(c.interfaz, Interfaz::default());
+        // Un archivo vacío da la configuración predeterminada.
+        assert_eq!(parse("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn limpia_nombres_con_basura_despues_de_un_nulo() {
+        let c = parse("[[entrada]]\nnombre = \"Spotify\\u00008\\u0018\\u0001File\"\ntipo = \"app\"\n").unwrap();
+        assert_eq!(c.entrada[0].nombre, "Spotify");
+    }
+
+    #[test]
+    fn campos_desconocidos_se_ignoran() {
+        // Una app más nueva puede agregar campos: una versión vieja los tiene que ignorar.
+        let c = parse("campo_del_futuro = 3\n[interfaz]\ntipo = \"asio\"\notro = true\n").unwrap();
+        assert_eq!(c.interfaz.tipo, TipoInterfaz::Asio);
+    }
+
+    #[test]
+    fn guardar_y_volver_a_leer_da_lo_mismo() {
+        let c = parse(V1_1_0).unwrap();
+        let txt = toml::to_string_pretty(&c).unwrap();
+        assert_eq!(parse(&format!("{HEADER}{txt}")).unwrap(), c);
+    }
+
+    #[test]
+    fn routing_hash_ignora_volumen_mute_envios_y_daw() {
+        let base = parse(V1_1_0).unwrap();
+        let h = base.routing_hash();
+        let mut c = base.clone();
+        c.daw = "studio one".into();
+        c.interfaz.canales_entrada = 8;
+        c.interfaz.canales_salida = 8;
+        for f in c.entrada.iter_mut().chain(c.salida.iter_mut()) {
+            f.volumen_db = 3.5;
+            f.mute = !f.mute;
+            f.envios = Some(vec![1]);
+        }
+        assert_eq!(c.routing_hash(), h, "volumen, mute, envíos y DAW no deben pedir 'Aplicar en el DAW'");
+    }
+
+    #[test]
+    fn routing_hash_cambia_con_las_rutas() {
+        let base = parse(V1_1_0).unwrap();
+        let h = base.routing_hash();
+        let cambios: [fn(&mut Config); 7] = [
+            |c| c.entrada[0].canal = 2,
+            |c| c.entrada[0].estereo = true,
+            |c| c.entrada[0].nombre = "Bajo".into(),
+            |c| c.entrada[1].dispositivo = "Otro micrófono".into(),
+            |c| c.salida[0].tipo = Tipo::Nada,
+            |c| c.interfaz.asio = "ASIO4ALL v2".into(),
+            |c| {
+                c.entrada.pop();
+            },
+        ];
+        for (i, cambiar) in cambios.iter().enumerate() {
+            let mut c = base.clone();
+            cambiar(&mut c);
+            assert_ne!(c.routing_hash(), h, "el cambio {i} tiene que reiniciar el audio del DAW");
+        }
+    }
+}
+
+/// El texto de `config.toml` (sin el encabezado).
+pub fn to_text(cfg: &Config) -> String {
+    toml::to_string_pretty(cfg).unwrap_or_else(|e| e.to_string())
 }
 
 /// Guarda de forma atómica (el driver nunca lee un archivo a medio escribir).

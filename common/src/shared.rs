@@ -111,3 +111,41 @@ pub fn peak(a: &AtomicU32, v: f32) {
 pub fn take_peak(a: &AtomicU32) -> f32 {
     f32::from_bits(a.swap(0, Ordering::Relaxed))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{offset_of, size_of};
+
+    /// Una app nueva convive con un driver viejo (y al revés): los campos existentes no se
+    /// pueden mover. Si este test falla, solo agrega campos al final o cambia el nombre a `_v2`.
+    #[test]
+    fn orden_de_la_memoria_compartida_v1() {
+        assert_eq!(MAGIC, 0x534D_5831);
+        assert_eq!(MAX_CH, 64);
+        let campos = [
+            ("magic", offset_of!(Shared, magic), 0),
+            ("alive", offset_of!(Shared, alive), 4),
+            ("heartbeat", offset_of!(Shared, heartbeat), 8),
+            ("sample_rate", offset_of!(Shared, sample_rate), 12),
+            ("buffer_size", offset_of!(Shared, buffer_size), 16),
+            ("iface_in", offset_of!(Shared, iface_in), 20),
+            ("iface_out", offset_of!(Shared, iface_out), 24),
+            ("reset_request", offset_of!(Shared, reset_request), 28),
+            ("gain_gen", offset_of!(Shared, gain_gen), 32),
+            ("n_in", offset_of!(Shared, n_in), 36),
+            ("n_out", offset_of!(Shared, n_out), 40),
+            ("routing_hash", offset_of!(Shared, routing_hash), 48),
+            ("peak_in", offset_of!(Shared, peak_in), 56),
+            ("peak_out", offset_of!(Shared, peak_out), 312),
+            ("gain_in", offset_of!(Shared, gain_in), 568),
+            ("gain_out", offset_of!(Shared, gain_out), 824),
+            ("error", offset_of!(Shared, error), 1080),
+            ("iface_name", offset_of!(Shared, iface_name), 1336),
+        ];
+        for (nombre, real, esperado) in campos {
+            assert_eq!(real, esperado, "el campo `{nombre}` se movió");
+        }
+        assert!(size_of::<Shared>() >= 1400, "la memoria compartida no puede achicarse");
+    }
+}

@@ -9,5 +9,6 @@ path = "src/main.rs"
 
 [dependencies]
 common = { path = "../common" }
+winreg.workspace = true
 windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Graphics_Gdi"] }
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
