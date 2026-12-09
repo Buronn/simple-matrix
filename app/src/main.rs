@@ -125,6 +125,8 @@ struct App {
     /// Búsqueda de versión nueva en curso, y su resultado ("1.2.0").
     busqueda: Option<Receiver<Option<String>>>,
     version_nueva: Option<String>,
+    /// Actualización en curso (descarga e instalador).
+    actualizando: Option<std::sync::Arc<std::sync::Mutex<actualizar::Estado>>>,
     /// Lo último que se puede deshacer: mensaje, configuración de antes y cuándo pasó.
     deshacer: Option<(String, Config, Instant)>,
 }
@@ -200,8 +202,12 @@ impl App {
             apps_at: Instant::now(),
             config_perdida,
             config_perdida_visto: false,
-            busqueda: Some(actualizar::buscar()),
+            busqueda: Some({
+                std::thread::spawn(actualizar::limpiar_descargas);
+                actualizar::buscar()
+            }),
             version_nueva: None,
+            actualizando: None,
             deshacer: None,
         };
         if app.cfg.daw.is_empty() {
@@ -894,25 +900,66 @@ impl eframe::App for App {
             if entendido {
                 self.config_perdida_visto = true;
             }
-            let mut cerrar = false;
+            let (mut cerrar, mut empezar, mut salir) = (false, false, false);
             if let Some(v) = &self.version_nueva {
+                let estado = self.actualizando.as_ref().map(|e| e.lock().unwrap().clone());
+                let daw = self.daw_cargado();
                 egui::Frame::new().fill(Color32::from_rgb(30, 64, 44)).inner_margin(8.0).corner_radius(4.0).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("Hay una versión nueva de Simple Matrix ({v}).")).color(VERDE));
-                        if ui
-                            .button(RichText::new("Descargar").strong())
-                            .on_hover_text("Descarga el instalador. Ábrelo y sigue los pasos: tu configuración se mantiene.")
-                            .clicked()
-                        {
-                            abrir_link(&actualizar::link_descarga());
-                            cerrar = true;
+                    ui.horizontal(|ui| match estado {
+                        None => {
+                            ui.label(RichText::new(format!("Hay una versión nueva de Simple Matrix ({v}).")).color(VERDE));
+                            if daw {
+                                ui.add_enabled(false, egui::Button::new("Actualizar ahora"));
+                                ui.label(RichText::new("Cierra el DAW para actualizar.").color(AMARILLO));
+                            } else {
+                                empezar = ui
+                                    .button(RichText::new("Actualizar ahora").strong())
+                                    .on_hover_text(
+                                        "Descarga e instala la versión nueva. Windows te va a pedir permiso: responde \"Sí\".\n\
+                                         Tu configuración se mantiene.",
+                                    )
+                                    .clicked();
+                            }
+                            cerrar = ui.button("Ahora no").clicked();
                         }
-                        cerrar |= ui.button("Ahora no").clicked();
+                        Some(actualizar::Estado::Descargando { hecho, total }) => {
+                            ui.label(RichText::new(format!("Descargando la versión {v}...")).color(VERDE));
+                            let mb = hecho as f32 / 1_048_576.0;
+                            let barra = match total {
+                                Some(t) if t > 0 => egui::ProgressBar::new(hecho as f32 / t as f32).text(format!("{mb:.1} de {:.1} MB", t as f32 / 1_048_576.0)),
+                                _ => egui::ProgressBar::new(0.0).text(format!("{mb:.1} MB")).animate(true),
+                            };
+                            ui.add(barra.desired_width(220.0));
+                        }
+                        Some(actualizar::Estado::Abriendo) => {
+                            ui.label(RichText::new("Windows te va a pedir permiso para instalar: responde \"Sí\".").color(VERDE));
+                        }
+                        Some(actualizar::Estado::Instalando) => {
+                            ui.label(RichText::new("Instalando... Simple Matrix se cierra y se vuelve a abrir sola.").color(VERDE));
+                            salir = true;
+                        }
+                        Some(actualizar::Estado::Error(m)) => {
+                            ui.label(RichText::new(m).color(AMARILLO));
+                            empezar = ui.button("Reintentar").clicked();
+                            if ui.button("Descargar con el navegador").clicked() {
+                                abrir_link(&actualizar::link_descarga());
+                            }
+                            cerrar = ui.button("Ahora no").clicked();
+                        }
                     });
                 });
+                if empezar {
+                    self.actualizando = Some(actualizar::actualizar(v.clone()));
+                }
             }
             if cerrar {
                 self.version_nueva = None;
+                self.actualizando = None;
+            }
+            if salir {
+                // Cerrar para que el instalador pueda reemplazar SimpleMatrix.exe.
+                self.guardar();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             ui.add_space(6.0);
         });

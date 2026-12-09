@@ -53,3 +53,17 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\SimpleMatrix.exe"; Tasks: des
 
 [Run]
 Filename: "{app}\SimpleMatrix.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; Actualización desde la ventana (app/src/actualizar.rs): corre en silencio con /ACTUALIZAR
+; y vuelve a abrir la app al terminar.
+Filename: "{app}\SimpleMatrix.exe"; Flags: nowait runasoriginaluser; Check: DesdeLaApp
+
+[Code]
+function DesdeLaApp: Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  for i := 1 to ParamCount do
+    if CompareText(ParamStr(i), '/ACTUALIZAR') = 0 then
+      Result := True;
+end;

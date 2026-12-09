@@ -48,9 +48,10 @@ elige de nuevo en esa fila. Si no le gusta, puede presionar "Deshacer".
 
 VERSIONES NUEVAS
 ----------------
-Cuando hay una versión nueva, la ventana lo avisa arriba. Presiona
-"Descargar", abre el instalador y sigue los pasos: tu configuración
-se mantiene.
+Cuando hay una versión nueva, la ventana lo avisa arriba. Cierra tu
+DAW y presiona "Actualizar ahora". Windows te pide permiso: responde
+"Sí". Simple Matrix se cierra, se instala y se vuelve a abrir sola.
+Tu configuración se mantiene.
 
 MICRÓFONO VIRTUAL (opcional)
 ----------------------------

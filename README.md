@@ -69,7 +69,13 @@ como artefacto del workflow, sin publicar release.
 - **Aviso de versión nueva** (`app/src/actualizar.rs`): al abrir la ventana se hace un `HEAD` con
   WinHTTP a `github.com/Buronn/simple-matrix/releases/latest` y se lee la redirección
   (`.../tag/vX.Y.Z`), sin API ni JSON. Sin internet no muestra nada.
-  `cargo test --release -p simple-matrix-app -- --ignored` prueba la consulta real.
+  `cargo test --release -p simple-matrix-app -- --ignored` prueba la consulta y la descarga reales.
+- **Actualizar desde la ventana:** descarga `releases/download/vX.Y.Z/SimpleMatrix-Setup.exe` con
+  WinHTTP a `%TEMP%\SimpleMatrix-Actualizar-X.Y.Z.exe` (sin navegador: no queda marcado como
+  descargado de internet, así que no aparece SmartScreen) y lo abre con
+  `/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /ACTUALIZAR`. Con `/ACTUALIZAR`, el
+  instalador vuelve a abrir la app al terminar (`[Run]` + `DesdeLaApp` en `simplematrix.iss`).
+  No se permite con el DAW abierto, porque tiene cargada la DLL del driver.
 - Configuración: `%APPDATA%\SimpleMatrix\config.toml`. Log: `%APPDATA%\SimpleMatrix\log.txt`.
   - Si `config.toml` no se puede leer, el driver usa la predeterminada sin tocar el archivo
     (así un driver viejo no rompe la configuración de una app nueva). La app lo renombra a
