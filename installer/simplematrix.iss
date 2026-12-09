@@ -67,3 +67,37 @@ begin
     if CompareText(ParamStr(i), '/ACTUALIZAR') = 0 then
       Result := True;
 end;
+
+// Cierra Simple Matrix si quedó abierta en segundo plano (app/src/bandeja.rs: su ventana
+// invisible "SimpleMatrixBandeja" sale al recibir WM_ENDSESSION).
+procedure CerrarSimpleMatrix;
+var
+  h: HWND;
+  i: Integer;
+begin
+  for i := 1 to 10 do
+  begin
+    h := FindWindowByClassName('SimpleMatrixBandeja');
+    if h = 0 then
+      Exit;
+    SendMessage(h, $0016, 1, 0); // WM_ENDSESSION
+    Sleep(300);
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CerrarSimpleMatrix;
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    CerrarSimpleMatrix;
+    // "Abrir al iniciar Windows" y las opciones de la ventana.
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Simple Matrix');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Simple Matrix');
+  end;
+end;

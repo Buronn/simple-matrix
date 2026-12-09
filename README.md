@@ -76,6 +76,22 @@ como artefacto del workflow, sin publicar release.
   `/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /ACTUALIZAR`. Con `/ACTUALIZAR`, el
   instalador vuelve a abrir la app al terminar (`[Run]` + `DesdeLaApp` en `simplematrix.iss`).
   No se permite con el DAW abierto, porque tiene cargada la DLL del driver.
+- **Ícono del .exe:** `app/build.rs` dibuja el ícono (`app/src/icono.rs`, el mismo de la ventana)
+  en varios tamaños, arma el `.ico` y lo mete en `SimpleMatrix.exe` con `embed-resource`, junto
+  con los datos de versión. Sin esto, la barra de tareas y los accesos directos muestran el
+  ícono genérico de Windows.
+- **Segundo plano** (`app/src/bandeja.rs`): un hilo con una ventana invisible
+  (`SimpleMatrixBandeja`) pone el ícono junto al reloj y recibe sus clics.
+  - Al cerrar con "Mantener en segundo plano", la ventana **se minimiza y se quita de la barra
+    de tareas y de Alt+Tab** (`WS_EX_TOOLWINDOW` + `ITaskbarList::DeleteTab`), y dibuja una vez
+    por segundo. No se oculta con `SW_HIDE`: con la ventana oculta, eframe se queda esperando un
+    cuadro que Windows nunca dibuja y gasta un núcleo de la CPU.
+  - "Abrir al iniciar Windows" escribe `"...\SimpleMatrix.exe" --bandeja` en
+    `HKCU\...\CurrentVersion\Run`. Las demás opciones van en `HKCU\Software\Simple Matrix`
+    (son de este PC: no van en `config.toml` ni en lo que se exporta).
+  - Si se abre una segunda copia, le pide a la primera que muestre su ventana.
+  - Al recibir `WM_ENDSESSION` (Windows se apaga, o el instalador cierra la app) sale de inmediato.
+    El instalador lo usa para cerrar la copia en segundo plano antes de instalar o desinstalar.
 - Configuración: `%APPDATA%\SimpleMatrix\config.toml`. Log: `%APPDATA%\SimpleMatrix\log.txt`.
   - Si `config.toml` no se puede leer, el driver usa la predeterminada sin tocar el archivo
     (así un driver viejo no rompe la configuración de una app nueva). La app lo renombra a

@@ -28,7 +28,8 @@ CÓMO USARLO
    una (haz clic en los botones para cambiarlo), y los pasos exactos
    para dejar tu DAW configurado.
 
-- El volumen y el mute se aplican al instante.
+- El volumen y el mute se aplican al instante, y cada cambio se guarda
+  solo (arriba dice "Todo guardado"). No hay que presionar "Guardar".
 - Al lado de cada medidor hay una luz: si se pone roja, ese sonido llegó
   al máximo y puede sonar distorsionado. Baja el volumen y haz clic en
   el medidor para apagar la luz.
@@ -41,10 +42,23 @@ CÓMO USARLO
 
 PASARLE TU CONFIGURACIÓN A UN AMIGO
 -----------------------------------
-Abajo, "Exportar configuración" la guarda en un archivo. Tu amigo usa
-"Importar configuración" y elige ese archivo. Si no tiene la misma
-interfaz, se queda con la suya; si le falta algún dispositivo, lo
-elige de nuevo en esa fila. Si no le gusta, puede presionar "Deshacer".
+En "Opciones" (arriba), "Exportar configuración" la guarda en un
+archivo. Tu amigo usa "Importar configuración" y elige ese archivo.
+Si no tiene la misma interfaz, se queda con la suya; si le falta algún
+dispositivo, lo elige de nuevo en esa fila. Si no le gusta, puede
+presionar "Deshacer".
+
+SEGUNDO PLANO E INICIO CON WINDOWS
+----------------------------------
+En "Opciones" (arriba):
+- "Mantener en segundo plano": al cerrar la ventana, Simple Matrix
+  sigue abierta en su ícono junto al reloj. Haz clic en el ícono para
+  volver a verla. Para cerrarla del todo: clic derecho en el ícono >
+  "Salir". (Si no ves el ícono, búscalo en la flechita junto al reloj.)
+- "Abrir al iniciar Windows": se abre sola al prender el computador,
+  directo en segundo plano.
+Tu DAW suena igual con la ventana abierta o cerrada: estas opciones
+solo son para tenerla a mano.
 
 VERSIONES NUEVAS
 ----------------
@@ -65,9 +79,10 @@ SI ALGO NO SUENA
 Revisa el aviso en la parte de arriba de la ventana, o el archivo
 %APPDATA%\SimpleMatrix\log.txt
 
-Si le pides ayuda a alguien, presiona "Copiar informe para pedir ayuda"
-(abajo a la derecha) y pégalo (Ctrl+V) en el chat. Lleva tu versión de
-Windows, tus dispositivos, tu configuración y los últimos avisos.
+Si le pides ayuda a alguien, abre "Opciones" (arriba), presiona
+"Copiar informe para pedir ayuda" y pégalo (Ctrl+V) en el chat. Lleva
+tu versión de Windows, tus dispositivos, tu configuración y los últimos
+avisos.
 
 Si Simple Matrix no puede leer tu configuración (por ejemplo, después
 de volver a una versión vieja), empieza con una nueva y te avisa. La

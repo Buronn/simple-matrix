@@ -3,7 +3,9 @@
 
 mod actualizar;
 mod archivo;
+mod bandeja;
 mod guia;
+mod icono;
 use guia::adivinar_daw;
 
 use common::apps;
@@ -22,6 +24,9 @@ const AMARILLO: Color32 = Color32::from_rgb(235, 190, 60);
 const ROJO: Color32 = Color32::from_rgb(230, 80, 70);
 
 fn main() -> eframe::Result<()> {
+    // Al iniciar Windows: abrir sin ventana, solo con el ícono junto al reloj.
+    let oculta = std::env::args().any(|a| a == bandeja::ARG_BANDEJA);
+    let dev = std::env::var_os("SIMPLEMATRIX_DEV").is_some();
     unsafe {
         use windows::core::w;
         use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
@@ -31,10 +36,14 @@ fn main() -> eframe::Result<()> {
         // Una sola ventana abierta a la vez: si ya hay una, traerla al frente.
         let _m = CreateMutexW(None, true, w!("Local\\SimpleMatrixApp"));
         // SIMPLEMATRIX_DEV: permite abrir una segunda ventana para pruebas.
-        if GetLastError() == ERROR_ALREADY_EXISTS && std::env::var_os("SIMPLEMATRIX_DEV").is_none() {
-            if let Ok(h) = FindWindowW(None, w!("Simple Matrix")) {
-                let _ = ShowWindow(h, SW_RESTORE);
-                let _ = SetForegroundWindow(h);
+        // Si ya está abierta (aunque esté en segundo plano), mostrarla.
+        if GetLastError() == ERROR_ALREADY_EXISTS && !dev {
+            if !oculta && !bandeja::pedir_mostrar() {
+                // Una versión anterior a 1.4.0 (sin ícono junto al reloj).
+                if let Ok(h) = FindWindowW(None, w!("Simple Matrix")) {
+                    let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
+                    let _ = SetForegroundWindow(h);
+                }
             }
             return Ok(());
         }
@@ -49,37 +58,17 @@ fn main() -> eframe::Result<()> {
             .with_icon(icono()),
         ..Default::default()
     };
-    eframe::run_native("Simple Matrix", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    if !dev {
+        bandeja::refrescar_con_windows();
+    }
+    bandeja::iniciar();
+    eframe::run_native("Simple Matrix", opts, Box::new(|cc| Ok(Box::new(App::new(cc, oculta)))))
 }
 
-/// Ícono: una grilla de 3x3 puntos (una "matriz") sobre fondo oscuro.
+/// Ícono de la ventana (el mismo que va dentro del .exe, ver build.rs).
 fn icono() -> egui::IconData {
-    let n = 64usize;
-    let mut rgba = vec![0u8; n * n * 4];
-    for y in 0..n {
-        for x in 0..n {
-            let i = (y * n + x) * 4;
-            let (cx, cy) = ((x as f32 - 31.5).abs(), (y as f32 - 31.5).abs());
-            // Cuadrado redondeado de fondo.
-            let r = 12.0;
-            let (dx, dy) = ((cx - (32.0 - r)).max(0.0), (cy - (32.0 - r)).max(0.0));
-            if dx * dx + dy * dy > r * r {
-                continue;
-            }
-            let mut c = [30u8, 34, 42];
-            for gy in 0..3 {
-                for gx in 0..3 {
-                    let (px, py) = (14.0 + gx as f32 * 18.0, 14.0 + gy as f32 * 18.0);
-                    let d = ((x as f32 - px).powi(2) + (y as f32 - py).powi(2)).sqrt();
-                    if d < 6.5 {
-                        c = if (gx + gy) % 2 == 0 { [80, 200, 120] } else { [235, 190, 60] };
-                    }
-                }
-            }
-            rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
-        }
-    }
-    egui::IconData { rgba, width: n as u32, height: n as u32 }
+    let n = 64;
+    egui::IconData { rgba: icono::icono_rgba(n), width: n as u32, height: n as u32 }
 }
 
 struct Listas {
@@ -129,6 +118,12 @@ struct App {
     actualizando: Option<std::sync::Arc<std::sync::Mutex<actualizar::Estado>>>,
     /// Lo último que se puede deshacer: mensaje, configuración de antes y cuándo pasó.
     deshacer: Option<(String, Config, Instant)>,
+    /// Cuándo se guardó por última vez (para mostrar "Guardado").
+    guardado_at: Option<Instant>,
+    seguir_al_cerrar: bool,
+    con_windows: bool,
+    /// Ocultar la ventana en el próximo cuadro (al cerrarla, o si se abrió al iniciar Windows).
+    ocultar: bool,
 }
 
 /// Saturación: el pico llegó a 0 dBFS.
@@ -174,7 +169,7 @@ fn elegir_interfaz(lista: &[String]) -> String {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext) -> App {
+    fn new(cc: &eframe::CreationContext, oculta: bool) -> App {
         cc.egui_ctx.set_zoom_factor(1.1);
         let primera_vez = config::path().map(|p| !p.exists()).unwrap_or(true);
         let (mut cfg, config_perdida) = config::load_app();
@@ -209,6 +204,10 @@ impl App {
             version_nueva: None,
             actualizando: None,
             deshacer: None,
+            guardado_at: None,
+            seguir_al_cerrar: bandeja::seguir_al_cerrar(),
+            con_windows: bandeja::con_windows(),
+            ocultar: oculta,
         };
         if app.cfg.daw.is_empty() {
             app.cfg.daw = adivinar_daw();
@@ -273,10 +272,100 @@ impl App {
 
     fn guardar(&mut self) {
         match config::save(&self.cfg) {
-            Ok(()) => self.saved = self.cfg.clone(),
+            Ok(()) => {
+                self.saved = self.cfg.clone();
+                self.guardado_at = Some(Instant::now());
+            }
             Err(e) => self.avisar(format!("No pude guardar: {e}"), ROJO),
         }
         self.dirty_at = None;
+    }
+
+    /// "Todo guardado": que se note que cada cambio se guarda solo.
+    fn guardado_ui(&self, ui: &mut egui::Ui) {
+        let reciente = self.guardado_at.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+        let (txt, col) = if self.dirty_at.is_some() {
+            ("Guardando...", Color32::GRAY)
+        } else if reciente {
+            ("Guardado", VERDE)
+        } else {
+            ("Todo guardado", Color32::GRAY)
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            visto_bueno(ui, col);
+            ui.label(RichText::new(txt).color(col));
+        })
+        .response
+        .on_hover_text("Cada cambio se guarda solo, al instante. No hace falta un botón \"Guardar\".");
+    }
+
+    /// Botón "Opciones" (con una tuerca) y su menú.
+    fn opciones_ui(&mut self, ui: &mut egui::Ui) {
+        let r = ui.add(egui::Button::new("        Opciones"));
+        tuerca(ui, egui::pos2(r.rect.left() + 12.0, r.rect.center().y), ui.visuals().text_color());
+        let id = ui.make_persistent_id("opciones");
+        if r.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(id));
+        }
+        let (mut copiar, mut exportar, mut importar) = (false, false, false);
+        egui::popup_below_widget(ui, id, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+            ui.set_width(360.0);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.label(
+                RichText::new("En tu DAW elige el driver ASIO \"Simple Matrix\". El volumen y el mute se aplican al instante.")
+                    .weak(),
+            );
+            ui.separator();
+            if ui
+                .checkbox(&mut self.con_windows, "Abrir al iniciar Windows")
+                .on_hover_text("Simple Matrix se abre sola al prender el computador, sin mostrar la ventana (en segundo plano).")
+                .changed()
+            {
+                if let Err(e) = bandeja::set_con_windows(self.con_windows) {
+                    self.avisar(e, ROJO);
+                    self.con_windows = bandeja::con_windows();
+                }
+            }
+            if ui
+                .checkbox(&mut self.seguir_al_cerrar, "Mantener en segundo plano")
+                .on_hover_text(
+                    "Al cerrar la ventana, Simple Matrix sigue abierta en el ícono junto al reloj.\n\
+                     Para cerrarla del todo: clic derecho en ese ícono > Salir.",
+                )
+                .changed()
+            {
+                bandeja::set_seguir_al_cerrar(self.seguir_al_cerrar);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                exportar = ui
+                    .button("Exportar configuración")
+                    .on_hover_text("Guarda tu configuración en un archivo, por ejemplo para pasársela a un amigo")
+                    .clicked();
+                importar = ui
+                    .button("Importar configuración")
+                    .on_hover_text("Usa la configuración de un archivo (por ejemplo, la de un amigo). Puedes deshacerlo.")
+                    .clicked();
+            });
+            copiar = ui
+                .button("Copiar informe para pedir ayuda")
+                .on_hover_text("Copia tu configuración y lo que pasó, para pegarlo en un chat con quien te ayuda")
+                .clicked();
+        });
+        if copiar || exportar || importar {
+            ui.memory_mut(|m| m.close_popup());
+        }
+        if copiar {
+            ui.ctx().copy_text(self.informe());
+            self.avisar("Informe copiado. Pégalo (Ctrl+V) en el chat con quien te ayuda.".into(), VERDE);
+        }
+        if exportar {
+            self.exportar();
+        }
+        if importar {
+            self.importar();
+        }
     }
 
     fn avisar(&mut self, msg: String, color: Color32) {
@@ -838,10 +927,45 @@ fn seccion(ui: &mut egui::Ui, titulo: &str, sub: &str, add: impl FnOnce(&mut egu
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.cfg != self.saved {
+            self.guardar();
+        }
+        bandeja::quitar();
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // En segundo plano (ventana minimizada y escondida, ver bandeja.rs): dibujar lo mínimo.
+        if bandeja::en_segundo_plano() {
+            ctx.request_repaint_after(Duration::from_secs(1));
+            return;
+        }
+        // Abierta al iniciar Windows: eframe muestra la ventana después del primer cuadro;
+        // esconderla en cuanto se vea.
+        if self.ocultar && bandeja::ventana_visible() {
+            self.ocultar = false;
+            bandeja::ocultar_ventana();
+            ctx.request_repaint_after(Duration::from_secs(1));
+            return;
+        }
+        // Cerrar la ventana: mantener en segundo plano, salvo que se pida salir de verdad.
+        if ctx.input(|i| i.viewport().close_requested()) && self.seguir_al_cerrar && !bandeja::saliendo() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.ocultar = true;
+            if self.cfg != self.saved {
+                self.guardar();
+            }
+            if !bandeja::globo_visto() {
+                bandeja::globo(
+                    "Simple Matrix sigue en segundo plano",
+                    "Sigue funcionando en este ícono junto al reloj. Para cerrarla del todo: clic derecho en el ícono > Salir.",
+                );
+                bandeja::marcar_globo_visto();
+            }
+        }
         self.leer_driver();
         self.refrescar_apps(ctx);
-        ctx.request_repaint_after(Duration::from_millis(33));
+        ctx.request_repaint_after(Duration::from_millis(if self.ocultar { 0 } else { 33 }));
         if let Some(rx) = &self.busqueda {
             if let Ok(v) = rx.try_recv() {
                 self.version_nueva = v;
@@ -855,6 +979,10 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Simple Matrix").size(22.0).strong());
                 ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).weak());
+                ui.add_space(8.0);
+                self.opciones_ui(ui);
+                ui.add_space(8.0);
+                self.guardado_ui(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (txt, col) = if self.sonando() {
                         let s = self.shm.unwrap();
@@ -959,13 +1087,18 @@ impl eframe::App for App {
             if salir {
                 // Cerrar para que el instalador pueda reemplazar SimpleMatrix.exe.
                 self.guardar();
+                bandeja::salir_de_verdad();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             ui.add_space(6.0);
         });
 
         // ---- Barra inferior: aplicar y ayuda
-        egui::TopBottomPanel::bottom("ayuda").show(ctx, |ui| {
+        // Solo aparece si hay algo que avisar.
+        let hay_aviso = self.aviso.as_ref().is_some_and(|(_, _, t)| t.elapsed() < Duration::from_secs(5));
+        let hay_deshacer = self.deshacer.as_ref().is_some_and(|(_, _, t)| t.elapsed() < Duration::from_secs(10));
+        let abajo = self.ruta_pendiente() || !self.driver_ok || hay_aviso || hay_deshacer;
+        egui::TopBottomPanel::bottom("ayuda").show_animated(ctx, abajo, |ui| {
             ui.add_space(6.0);
             if self.ruta_pendiente() {
                 egui::Frame::new().fill(Color32::from_rgb(70, 58, 20)).inner_margin(8.0).corner_radius(4.0).show(ui, |ui| {
@@ -1008,37 +1141,6 @@ impl eframe::App for App {
                         self.actualizar_canales();
                     }
                 }
-            }
-            ui.label(
-                RichText::new("En tu DAW elige el driver ASIO \"Simple Matrix\". El volumen y el mute se aplican al instante; los cambios se guardan solos.")
-                    .weak(),
-            );
-            let (mut copiar, mut exportar, mut importar) = (false, false, false);
-            ui.horizontal(|ui| {
-                exportar = ui
-                    .button("Exportar configuración")
-                    .on_hover_text("Guarda tu configuración en un archivo, por ejemplo para pasársela a un amigo")
-                    .clicked();
-                importar = ui
-                    .button("Importar configuración")
-                    .on_hover_text("Usa la configuración de un archivo (por ejemplo, la de un amigo). Puedes deshacerlo.")
-                    .clicked();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    copiar = ui
-                        .button("Copiar informe para pedir ayuda")
-                        .on_hover_text("Copia tu configuración y lo que pasó, para pegarlo en un chat con quien te ayuda")
-                        .clicked();
-                });
-            });
-            if copiar {
-                ctx.copy_text(self.informe());
-                self.avisar("Informe copiado. Pégalo (Ctrl+V) en el chat con quien te ayuda.".into(), VERDE);
-            }
-            if exportar {
-                self.exportar();
-            }
-            if importar {
-                self.importar();
             }
             ui.add_space(6.0);
         });
@@ -1187,4 +1289,25 @@ impl eframe::App for App {
             }
         }
     }
+}
+
+/// Un visto bueno dibujado (el símbolo de la fuente se ve como un cuadrado).
+fn visto_bueno(ui: &mut egui::Ui, col: Color32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+    let p = |x: f32, y: f32| r.left_top() + egui::vec2(x, y);
+    ui.painter().line(vec![p(1.5, 6.5), p(4.5, 9.5), p(10.5, 2.5)], egui::Stroke::new(2.0_f32, col));
+}
+
+/// Una tuerca dibujada (para el botón "Opciones").
+fn tuerca(ui: &egui::Ui, c: egui::Pos2, col: Color32) {
+    let p = ui.painter();
+    p.circle_filled(c, 5.2, col);
+    // Ocho dientes, cada uno un cuadrilátero (convexo) girado.
+    for i in 0..8 {
+        let a = i as f32 / 8.0 * std::f32::consts::TAU;
+        let (d, n) = (egui::vec2(a.cos(), a.sin()), egui::vec2(-a.sin(), a.cos()));
+        let diente = vec![c + d * 4.0 - n * 1.6, c + d * 7.2 - n * 1.3, c + d * 7.2 + n * 1.3, c + d * 4.0 + n * 1.6];
+        p.add(egui::Shape::convex_polygon(diente, col, egui::Stroke::NONE));
+    }
+    p.circle_filled(c, 2.3, ui.visuals().widgets.inactive.weak_bg_fill);
 }
