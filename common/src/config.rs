@@ -328,6 +328,48 @@ mod tests {
     }
 
     #[test]
+    fn importar_con_la_misma_interfaz() {
+        let mut actual = Config::default();
+        actual.daw = "studio one".into();
+        let instalados = ["Focusrite USB ASIO".to_string()];
+        let (c, avisos) = importar(V1_1_0, &actual, &instalados).unwrap();
+        assert!(avisos.is_empty());
+        assert_eq!(c.interfaz.asio, "Focusrite USB ASIO");
+        assert_eq!(c.entrada.len(), 5);
+        assert_eq!(c.daw, "studio one", "el DAW es de cada persona");
+    }
+
+    #[test]
+    fn importar_sin_esa_interfaz_deja_la_tuya() {
+        let mut actual = Config::default();
+        actual.interfaz.asio = "ASIO4ALL v2".into();
+        let (c, avisos) = importar(V1_1_0, &actual, &["ASIO4ALL v2".to_string()]).unwrap();
+        assert_eq!(c.interfaz, actual.interfaz);
+        assert_eq!(avisos.len(), 1);
+        assert_eq!(c.salida.len(), 2, "las filas sí se importan");
+    }
+
+    #[test]
+    fn importar_rechaza_archivos_que_no_son_configuracion() {
+        let a = Config::default();
+        for txt in ["", "hola", "[otra_cosa]\nx = 1\n", "[interfaz]\ntipo = \"futuro\"\n"] {
+            assert!(importar(txt, &a, &[]).is_err(), "debería rechazar {txt:?}");
+        }
+    }
+
+    #[test]
+    fn exportar_e_importar_da_lo_mismo() {
+        let c = parse(V1_1_0).unwrap();
+        let p = std::env::temp_dir().join(format!("simplematrix-test-{}.toml", std::process::id()));
+        exportar(&c, &p).unwrap();
+        let txt = std::fs::read_to_string(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        let (c2, avisos) = importar(&txt, &c, &[c.interfaz.asio.clone()]).unwrap();
+        assert!(avisos.is_empty());
+        assert_eq!(c2, c);
+    }
+
+    #[test]
     fn routing_hash_ignora_volumen_mute_envios_y_daw() {
         let base = parse(V1_1_0).unwrap();
         let h = base.routing_hash();
@@ -379,4 +421,32 @@ pub fn save(cfg: &Config) -> Result<(), String> {
     let tmp = p.with_extension("toml.tmp");
     std::fs::write(&tmp, format!("{HEADER}{body}")).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+/// Guarda una copia en otro archivo (para pasársela a otra persona).
+pub fn exportar(cfg: &Config, destino: &std::path::Path) -> Result<(), String> {
+    let body = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    std::fs::write(destino, format!("{HEADER}{body}")).map_err(|e| e.to_string())
+}
+
+/// Lee una configuración exportada y la adapta a esta PC. Devuelve la configuración nueva
+/// y avisos para el usuario.
+/// - Si usa una interfaz ASIO que no está instalada aquí, se queda la interfaz actual.
+/// - El DAW elegido es de cada persona: se queda el actual.
+pub fn importar(txt: &str, actual: &Config, asio_instalados: &[String]) -> Result<(Config, Vec<String>), String> {
+    const NO_ES: &str = "Ese archivo no es una configuración de Simple Matrix.";
+    // Cualquier archivo .toml "carga" (con valores predeterminados): exigir algo nuestro.
+    let tabla: toml::Table = txt.parse().map_err(|_| NO_ES.to_string())?;
+    if !["interfaz", "entrada", "salida"].iter().any(|k| tabla.contains_key(*k)) {
+        return Err(NO_ES.into());
+    }
+    let mut c = parse(txt).map_err(|_| NO_ES.to_string())?;
+    let mut avisos = vec![];
+    let i = &c.interfaz;
+    if i.tipo == TipoInterfaz::Asio && !i.asio.is_empty() && !asio_instalados.contains(&i.asio) {
+        avisos.push(format!("Esa configuración usa la interfaz \"{}\", que no está en esta PC: dejé la tuya.", i.asio));
+        c.interfaz = actual.interfaz.clone();
+    }
+    c.daw = actual.daw.clone();
+    Ok((c, avisos))
 }

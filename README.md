@@ -66,9 +66,15 @@ como artefacto del workflow, sin publicar release.
   de deriva de reloj (~10 ms).
 - La app y el driver se comunican por memoria compartida (`Local\SimpleMatrix_v1`):
   medidores, volumen/mute en vivo y "Aplicar en el DAW" (`kAsioResetRequest`).
+- **Aviso de versión nueva** (`app/src/actualizar.rs`): al abrir la ventana se hace un `HEAD` con
+  WinHTTP a `github.com/Buronn/simple-matrix/releases/latest` y se lee la redirección
+  (`.../tag/vX.Y.Z`), sin API ni JSON. Sin internet no muestra nada.
+  `cargo test --release -p simple-matrix-app -- --ignored` prueba la consulta real.
 - Configuración: `%APPDATA%\SimpleMatrix\config.toml`. Log: `%APPDATA%\SimpleMatrix\log.txt`.
   - Si `config.toml` no se puede leer, el driver usa la predeterminada sin tocar el archivo
     (así un driver viejo no rompe la configuración de una app nueva). La app lo renombra a
     `config.toml.viejo` y avisa en la ventana.
+  - Exportar/importar usa el mismo formato. Al importar se mantienen la interfaz (si la del
+    archivo no está instalada) y el DAW elegido (`config::importar`).
   - `common/tests/config-1.1.0.toml` es una configuración de la 1.1.0 que los tests cargan
     siempre: no la cambies. Si una versión nueva cambia el formato, agrega otro archivo.

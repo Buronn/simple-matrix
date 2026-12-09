@@ -1,6 +1,8 @@
 //! Simple Matrix: ventana para configurar el driver.
 #![windows_subsystem = "windows"]
 
+mod actualizar;
+mod archivo;
 mod guia;
 use guia::adivinar_daw;
 
@@ -12,6 +14,7 @@ use common::shared::{self, Shared, MAX_CH};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 const VERDE: Color32 = Color32::from_rgb(80, 200, 120);
@@ -108,8 +111,8 @@ struct App {
     shm: Option<&'static Shared>,
     alive: (u32, Instant),
     beat: (u32, Instant),
-    met_in: Vec<f32>,
-    met_out: Vec<f32>,
+    met_in: Vec<Medidor>,
+    met_out: Vec<Medidor>,
     driver_ok: bool,
     aviso: Option<(String, Color32, Instant)>,
     probe_err: Option<String>,
@@ -119,6 +122,42 @@ struct App {
     config_perdida: Option<String>,
     /// El usuario ya cerró el aviso de configuración perdida.
     config_perdida_visto: bool,
+    /// Búsqueda de versión nueva en curso, y su resultado ("1.2.0").
+    busqueda: Option<Receiver<Option<String>>>,
+    version_nueva: Option<String>,
+    /// Lo último que se puede deshacer: mensaje, configuración de antes y cuándo pasó.
+    deshacer: Option<(String, Config, Instant)>,
+}
+
+/// Saturación: el pico llegó a 0 dBFS.
+const SATURA: f32 = 0.999;
+
+/// Medidor de un canal: nivel (cae rápido), pico que se queda un momento y marca de saturación.
+#[derive(Clone, Copy)]
+struct Medidor {
+    nivel: f32,
+    pico: f32,
+    pico_at: Instant,
+    saturo: bool,
+}
+
+impl Medidor {
+    fn nuevo() -> Medidor {
+        Medidor { nivel: 0.0, pico: 0.0, pico_at: Instant::now(), saturo: false }
+    }
+
+    fn actualizar(&mut self, v: f32) {
+        self.nivel = v.max(self.nivel * 0.85);
+        if v >= self.pico {
+            self.pico = v;
+            self.pico_at = Instant::now();
+        } else if self.pico_at.elapsed() > Duration::from_millis(1500) {
+            self.pico *= 0.92;
+        }
+        if v >= SATURA {
+            self.saturo = true;
+        }
+    }
 }
 
 /// Elige una interfaz razonable la primera vez (evita drivers virtuales o genéricos).
@@ -152,8 +191,8 @@ impl App {
             shm: shared::get(),
             alive: (0, old),
             beat: (0, old),
-            met_in: vec![0.0; MAX_CH],
-            met_out: vec![0.0; MAX_CH],
+            met_in: vec![Medidor::nuevo(); MAX_CH],
+            met_out: vec![Medidor::nuevo(); MAX_CH],
             driver_ok: asio::driver_installed(),
             aviso: None,
             probe_err: None,
@@ -161,6 +200,9 @@ impl App {
             apps_at: Instant::now(),
             config_perdida,
             config_perdida_visto: false,
+            busqueda: Some(actualizar::buscar()),
+            version_nueva: None,
+            deshacer: None,
         };
         if app.cfg.daw.is_empty() {
             app.cfg.daw = adivinar_daw();
@@ -258,13 +300,8 @@ impl App {
             self.beat = (b, Instant::now());
         }
         let sonando = self.sonando();
-        for (m, p) in self.met_in.iter_mut().zip(&s.peak_in) {
-            let v = if sonando { shared::take_peak(p) } else { 0.0 };
-            *m = v.max(*m * 0.85);
-        }
-        for (m, p) in self.met_out.iter_mut().zip(&s.peak_out) {
-            let v = if sonando { shared::take_peak(p) } else { 0.0 };
-            *m = v.max(*m * 0.85);
+        for (m, p) in self.met_in.iter_mut().zip(&s.peak_in).chain(self.met_out.iter_mut().zip(&s.peak_out)) {
+            m.actualizar(if sonando { shared::take_peak(p) } else { 0.0 });
         }
     }
 
@@ -331,6 +368,55 @@ impl App {
         t
     }
 
+    fn exportar(&mut self) {
+        let Some(destino) = archivo::elegir_destino("Simple Matrix - configuración.toml") else { return };
+        match config::exportar(&self.cfg, &destino) {
+            Ok(()) => self.avisar(format!("Configuración guardada en {}", destino.display()), VERDE),
+            Err(e) => self.avisar(format!("No pude guardar el archivo: {e}"), ROJO),
+        }
+    }
+
+    fn importar(&mut self) {
+        let Some(origen) = archivo::elegir_origen() else { return };
+        let txt = match std::fs::read_to_string(&origen) {
+            Ok(t) => t,
+            Err(e) => return self.avisar(format!("No pude abrir el archivo: {e}"), ROJO),
+        };
+        match config::importar(&txt, &self.cfg, &self.l.asio) {
+            Err(e) => self.avisar(e, ROJO),
+            Ok((nueva, mut avisos)) => {
+                let antes = std::mem::replace(&mut self.cfg, nueva);
+                if antes.interfaz != self.cfg.interfaz {
+                    self.actualizar_canales();
+                }
+                // Dispositivos de Windows que no están en esta PC.
+                let faltan = self
+                    .cfg
+                    .entrada
+                    .iter()
+                    .map(|f| (f, true))
+                    .chain(self.cfg.salida.iter().map(|f| (f, false)))
+                    .filter(|(f, entrada)| {
+                        let lista = match f.tipo {
+                            Tipo::Dispositivo if *entrada => &self.l.caps,
+                            Tipo::Dispositivo | Tipo::Windows => &self.l.rends,
+                            _ => return false,
+                        };
+                        !f.dispositivo.is_empty() && !lista.iter().any(|d| d.name == f.dispositivo)
+                    })
+                    .count();
+                if faltan > 0 {
+                    avisos.push(format!("{faltan} fila(s) usan dispositivos que no están en esta PC: elígelos de nuevo."));
+                }
+                let nombre = origen.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.deshacer = Some((format!("Importaste \"{nombre}\"."), antes, Instant::now()));
+                let color = if avisos.is_empty() { VERDE } else { AMARILLO };
+                let msg = if avisos.is_empty() { "Configuración importada.".to_string() } else { avisos.join(" ") };
+                self.avisar(msg, color);
+            }
+        }
+    }
+
     fn ruta_pendiente(&self) -> bool {
         let Some(s) = self.shm else { return false };
         let h = s.routing_hash.load(Ordering::Relaxed);
@@ -363,32 +449,64 @@ fn version_windows() -> String {
     format!("{nombre} {} (compilación {build})", leer("DisplayVersion"))
 }
 
+fn abrir_link(url: &str) {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    unsafe {
+        ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
 fn abrir_carpeta() {
     if let Some(d) = config::dir() {
         let _ = std::process::Command::new("explorer.exe").arg(d).spawn();
     }
 }
 
-fn medidor(ui: &mut egui::Ui, v: f32) {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(90.0, 12.0), egui::Sense::hover());
-    let db = 20.0 * v.max(1e-6).log10();
-    let frac = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+/// Medidor de una fila (uno o dos canales). Hacer clic borra la marca de saturación.
+fn medidor(ui: &mut egui::Ui, m: &mut [Medidor]) {
+    let nivel = m.iter().map(|x| x.nivel).fold(0.0, f32::max);
+    let pico = m.iter().map(|x| x.pico).fold(0.0, f32::max);
+    let saturo = m.iter().any(|x| x.saturo);
+    let db = |v: f32| 20.0 * v.max(1e-6).log10();
+    let frac = |v: f32| ((db(v) + 60.0) / 60.0).clamp(0.0, 1.0);
+    let color = |v: f32| match db(v) {
+        d if d > -1.0 => ROJO,
+        d if d > -12.0 => AMARILLO,
+        _ => VERDE,
+    };
+
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(106.0, 12.0), egui::Sense::click());
+    let barra = egui::Rect::from_min_size(rect.min, egui::vec2(90.0, 12.0));
+    let luz = egui::Rect::from_min_size(egui::pos2(rect.max.x - 11.0, rect.min.y), egui::vec2(11.0, 12.0));
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
-    p.rect_stroke(rect, 3.0, ui.visuals().widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
-    if frac > 0.0 {
-        let mut r = rect;
-        r.set_width(rect.width() * frac);
-        let col = if db > -1.0 {
-            ROJO
-        } else if db > -12.0 {
-            AMARILLO
-        } else {
-            VERDE
-        };
-        p.rect_filled(r, 3.0, col);
+    let borde = ui.visuals().widgets.noninteractive.bg_stroke;
+    p.rect_filled(barra, 3.0, ui.visuals().extreme_bg_color);
+    p.rect_stroke(barra, 3.0, borde, egui::StrokeKind::Inside);
+    if frac(nivel) > 0.0 {
+        let mut r = barra;
+        r.set_width(barra.width() * frac(nivel));
+        p.rect_filled(r, 3.0, color(nivel));
     }
-    resp.on_hover_text(if v > 1e-6 { format!("{db:.0} dB") } else { "Sin señal".into() });
+    if frac(pico) > 0.0 {
+        let x = (barra.left() + barra.width() * frac(pico)).clamp(barra.left() + 1.0, barra.right() - 1.0);
+        p.line_segment([egui::pos2(x, barra.top() + 1.0), egui::pos2(x, barra.bottom() - 1.0)], egui::Stroke::new(2.0_f32, color(pico)));
+    }
+    // Luz de saturación: queda prendida hasta que se hace clic.
+    p.rect_filled(luz, 3.0, if saturo { ROJO } else { ui.visuals().extreme_bg_color });
+    p.rect_stroke(luz, 3.0, borde, egui::StrokeKind::Inside);
+
+    let txt = if saturo {
+        "Llegó al máximo y puede sonar distorsionado: baja el volumen.\nHaz clic para borrar la marca roja.".to_string()
+    } else if pico > 1e-6 {
+        format!("{:.0} dB (pico {:.0} dB)", db(nivel), db(pico))
+    } else {
+        "Sin señal".into()
+    };
+    if resp.on_hover_text(txt).clicked() {
+        m.iter_mut().for_each(|x| x.saturo = false);
+    }
 }
 
 fn texto_ruta(f: &Fila, entrada: bool, l: &Listas) -> String {
@@ -588,9 +706,9 @@ fn filas_ui(
     entrada: bool,
     n_iface: usize,
     l: &Listas,
-    met: &[f32],
+    met: &mut [Medidor],
     iconos: &Iconos,
-) -> (Option<String>, Option<usize>) {
+) -> (Option<String>, Option<(usize, String)>) {
     ui.spacing_mut().slider_width = 110.0;
     let mut quitar = None;
     let mut usar_salida = None;
@@ -657,8 +775,8 @@ fn filas_ui(
                 }
             });
 
-            let nivel = (ch..ch + w).map(|k| met.get(k).copied().unwrap_or(0.0)).fold(0.0, f32::max);
-            medidor(ui, nivel);
+            let n = met.len();
+            medidor(ui, &mut met[ch.min(n)..(ch + w).min(n)]);
 
             let mut b = egui::Button::new(if f.mute { "Silenciado" } else { "Mute" }).min_size(egui::vec2(80.0, 0.0));
             if f.mute {
@@ -677,9 +795,7 @@ fn filas_ui(
             ch += w;
         }
     });
-    if let Some(i) = quitar {
-        filas.remove(i);
-    }
+    let quitar = quitar.map(|i| (i, filas.remove(i).nombre));
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let n = filas.len() + 1;
@@ -720,6 +836,12 @@ impl eframe::App for App {
         self.leer_driver();
         self.refrescar_apps(ctx);
         ctx.request_repaint_after(Duration::from_millis(33));
+        if let Some(rx) = &self.busqueda {
+            if let Ok(v) = rx.try_recv() {
+                self.version_nueva = v;
+                self.busqueda = None;
+            }
+        }
 
         // ---- Barra superior: estado
         egui::TopBottomPanel::top("estado").show(ctx, |ui| {
@@ -772,6 +894,26 @@ impl eframe::App for App {
             if entendido {
                 self.config_perdida_visto = true;
             }
+            let mut cerrar = false;
+            if let Some(v) = &self.version_nueva {
+                egui::Frame::new().fill(Color32::from_rgb(30, 64, 44)).inner_margin(8.0).corner_radius(4.0).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Hay una versión nueva de Simple Matrix ({v}).")).color(VERDE));
+                        if ui
+                            .button(RichText::new("Descargar").strong())
+                            .on_hover_text("Descarga el instalador. Ábrelo y sigue los pasos: tu configuración se mantiene.")
+                            .clicked()
+                        {
+                            abrir_link(&actualizar::link_descarga());
+                            cerrar = true;
+                        }
+                        cerrar |= ui.button("Ahora no").clicked();
+                    });
+                });
+            }
+            if cerrar {
+                self.version_nueva = None;
+            }
             ui.add_space(6.0);
         });
 
@@ -802,12 +944,38 @@ impl eframe::App for App {
                     ui.label(RichText::new(m).color(*c));
                 }
             }
-            let mut copiar = false;
+            let mut volver = false;
+            if let Some((m, _, t)) = &self.deshacer {
+                if t.elapsed() < Duration::from_secs(10) {
+                    ui.horizontal(|ui| {
+                        ui.label(m);
+                        volver = ui.button(RichText::new("Deshacer").strong()).clicked();
+                    });
+                }
+            }
+            if volver {
+                if let Some((_, antes, _)) = self.deshacer.take() {
+                    let otra_interfaz = antes.interfaz != self.cfg.interfaz;
+                    self.cfg = antes;
+                    if otra_interfaz {
+                        self.actualizar_canales();
+                    }
+                }
+            }
+            ui.label(
+                RichText::new("En tu DAW elige el driver ASIO \"Simple Matrix\". El volumen y el mute se aplican al instante; los cambios se guardan solos.")
+                    .weak(),
+            );
+            let (mut copiar, mut exportar, mut importar) = (false, false, false);
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("En tu DAW elige el driver ASIO \"Simple Matrix\". El volumen y el mute se aplican al instante; los cambios se guardan solos.")
-                        .weak(),
-                );
+                exportar = ui
+                    .button("Exportar configuración")
+                    .on_hover_text("Guarda tu configuración en un archivo, por ejemplo para pasársela a un amigo")
+                    .clicked();
+                importar = ui
+                    .button("Importar configuración")
+                    .on_hover_text("Usa la configuración de un archivo (por ejemplo, la de un amigo). Puedes deshacerlo.")
+                    .clicked();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     copiar = ui
                         .button("Copiar informe para pedir ayuda")
@@ -818,6 +986,12 @@ impl eframe::App for App {
             if copiar {
                 ctx.copy_text(self.informe());
                 self.avisar("Informe copiado. Pégalo (Ctrl+V) en el chat con quien te ayuda.".into(), VERDE);
+            }
+            if exportar {
+                self.exportar();
+            }
+            if importar {
+                self.importar();
             }
             ui.add_space(6.0);
         });
@@ -892,12 +1066,17 @@ impl eframe::App for App {
                 let n_in = self.cfg.interfaz.canales_entrada;
                 let n_out = self.cfg.interfaz.canales_salida;
                 let mut usar = None;
+                let antes = self.cfg.clone();
+                let mut quitadas = vec![];
                 seccion(ui, "2. Lo que entra al DAW", "Cada fila es una entrada en tu DAW (en tu pista eliges ese número).", |ui| {
-                    usar = filas_ui(ui, "entradas", &mut self.cfg.entrada, true, n_in, &self.l, &self.met_in, &self.iconos).0;
+                    let (u, quitada) = filas_ui(ui, "entradas", &mut self.cfg.entrada, true, n_in, &self.l, &mut self.met_in, &self.iconos);
+                    usar = u;
+                    quitadas.extend(quitada.map(|(_, n)| n));
                 });
                 seccion(ui, "3. Lo que sale del DAW", "Cada fila es una salida de tu DAW (el máster normalmente va a la 1-2).", |ui| {
-                    let (_, quitada) = filas_ui(ui, "salidas", &mut self.cfg.salida, false, n_out, &self.l, &self.met_out, &self.iconos);
-                    if let Some(q) = quitada {
+                    let (_, quitada) = filas_ui(ui, "salidas", &mut self.cfg.salida, false, n_out, &self.l, &mut self.met_out, &self.iconos);
+                    if let Some((q, nombre)) = quitada {
+                        quitadas.push(nombre);
                         // Corregir los envíos elegidos a mano.
                         for f in self.cfg.entrada.iter_mut() {
                             if let Some(v) = &mut f.envios {
@@ -911,6 +1090,10 @@ impl eframe::App for App {
                         }
                     }
                 });
+                if let Some(nombre) = quitadas.first() {
+                    let nombre = if nombre.trim().is_empty() { "una fila".to_string() } else { format!("\"{nombre}\"") };
+                    self.deshacer = Some((format!("Quitaste {nombre}."), antes, Instant::now()));
+                }
                 let l = &self.l;
                 let nombre_app = |exe: &str| nombre_app(exe, l);
                 seccion(ui, "4. Así lo configuras en tu DAW", "", |ui| {
