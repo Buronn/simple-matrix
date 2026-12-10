@@ -1,122 +1,126 @@
 # Simple Matrix
 
-Driver ASIO + aplicación para juntar una interfaz de audio con dispositivos de Windows
-(micrófonos USB, sonido de la PC, aplicaciones, cables virtuales) en cualquier DAW.
+**English** · [Español](README.es.md)
 
-## Descargar
+ASIO driver + app that combines an audio interface with Windows devices
+(USB microphones, PC audio, individual apps, virtual cables) in any DAW.
 
-**[SimpleMatrix-Setup.exe (última versión)](https://github.com/Buronn/simple-matrix/releases/latest/download/SimpleMatrix-Setup.exe)**
-· [todas las versiones](https://github.com/Buronn/simple-matrix/releases)
+## Download
 
-Instrucciones para usuarios: `README.txt` (inglés) y `LEEME.txt` (español), se instalan junto al programa. Windows puede mostrar
-un aviso de SmartScreen porque el instalador no tiene firma digital: "Más información" >
-"Ejecutar de todas formas".
+**[SimpleMatrix-Setup.exe (latest version)](https://github.com/Buronn/simple-matrix/releases/latest/download/SimpleMatrix-Setup.exe)**
+· [all versions](https://github.com/Buronn/simple-matrix/releases)
 
-## Estructura
+User instructions: [`README.txt`](README.txt) (English) and [`LEEME.txt`](LEEME.txt) (Spanish), installed next to the program.
+Windows may show a SmartScreen warning because the installer isn't digitally signed: "More info" >
+"Run anyway".
 
-| Carpeta | Qué es |
+## Layout
+
+| Folder | What it is |
 |---|---|
-| `common/` | Configuración, memoria compartida app↔driver, ASIO, dispositivos y aplicaciones de Windows |
-| `driver/` | `simple_matrix.dll`: driver ASIO (objeto COM) que carga el DAW |
-| `app/` | `SimpleMatrix.exe`: ventana de configuración (egui) |
-| `installer/` | Script de Inno Setup |
-| `build.ps1` | Compila todo y arma el instalador con la versión de `Cargo.toml` |
-| `.github/workflows/` | Pipeline: build en cada push, release al subir un tag `vX.Y.Z` |
+| `common/` | Settings, app↔driver shared memory, ASIO, Windows devices and apps |
+| `driver/` | `simple_matrix.dll`: the ASIO driver (COM object) loaded by the DAW |
+| `app/` | `SimpleMatrix.exe`: the settings window (egui) |
+| `installer/` | Inno Setup script |
+| `build.ps1` | Builds everything and packages the installer with the version from `Cargo.toml` |
+| `.github/workflows/` | Pipeline: build on every push, release when a `vX.Y.Z` tag is pushed |
 
-## Compilar
+The source code (identifiers and comments) is written in Spanish.
 
-Necesitas Rust (toolchain MSVC) e [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+## Building
+
+You need Rust (MSVC toolchain) and [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 ```powershell
-.\build.ps1             # cargo build --release + instalador
-cargo test --release    # deriva de reloj y compatibilidad (config.toml, memoria compartida)
+.\build.ps1             # cargo build --release + installer
+cargo test --release    # clock drift and compatibility (config.toml, shared memory)
 ```
 
-Resultado: `dist\SimpleMatrix-Setup.exe`. El runtime de C va enlazado estático
-(`.cargo/config.toml`), así que no hace falta instalar Visual C++ Redistributable.
+Output: `dist\SimpleMatrix-Setup.exe`. The C runtime is linked statically
+(`.cargo/config.toml`), so the Visual C++ Redistributable isn't needed.
 
-## Versiones
+## Versions
 
-La versión está en un solo lugar: `[workspace.package] version` de `Cargo.toml`. De ahí la toman
-la ventana (arriba, junto al título), el instalador y la lista de programas de Windows.
+The version lives in a single place: `[workspace.package] version` in `Cargo.toml`. The window
+(top, next to the title), the installer and the Windows program list all read it from there.
 
-Para sacar una versión nueva:
+To release a new version:
 
 ```bash
-# 1. Cambia la versión en Cargo.toml (por ejemplo 1.2.0) y haz commit
-git commit -am "Versión 1.2.0"
-# 2. Crea el tag y súbelo
+# 1. Change the version in Cargo.toml (for example 1.2.0) and commit
+git commit -am "Simple Matrix 1.2.0"
+# 2. Create the tag and push it
 git tag v1.2.0
 git push origin main v1.2.0
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) compila, corre los tests, arma el instalador y
-publica el release `v1.2.0` con `SimpleMatrix-Setup.exe`. Si el tag no coincide con la versión
-de `Cargo.toml`, falla a propósito. En cada push a `main` también compila y deja el instalador
-como artefacto del workflow, sin publicar release.
+GitHub Actions (`.github/workflows/build.yml`) builds, runs the tests, packages the installer and
+publishes the `v1.2.0` release with `SimpleMatrix-Setup.exe`. If the tag doesn't match the version
+in `Cargo.toml`, it fails on purpose. Every push to `main` also builds and keeps the installer
+as a workflow artifact, without publishing a release.
 
-## Cómo funciona
+## How it works
 
-- **Modo ASIO:** el driver abre el ASIO real de la interfaz y corre dentro de su callback:
-  las muestras de la interfaz llegan al DAW sin buffers extra.
-- **Modo Windows:** para interfaces sin ASIO; un reloj interno marca el ritmo (~20-30 ms extra).
-- **Aplicaciones:** captura por proceso de Windows 10 2004+ (`AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`),
-  incluyendo los procesos hijos (Chrome, Opera...).
-- Los dispositivos de Windows (WASAPI compartido) van por buffers circulares con corrección
-  de deriva de reloj (~10 ms).
-- La app y el driver se comunican por memoria compartida (`Local\SimpleMatrix_v1`):
-  medidores, volumen/mute en vivo y "Aplicar en el DAW" (`kAsioResetRequest`).
-- **Aviso de versión nueva** (`app/src/actualizar.rs`): al abrir la ventana se hace un `HEAD` con
-  WinHTTP a `github.com/Buronn/simple-matrix/releases/latest` y se lee la redirección
-  (`.../tag/vX.Y.Z`), sin API ni JSON. Sin internet no muestra nada.
-  `cargo test --release -p simple-matrix-app -- --ignored` prueba la consulta y la descarga reales.
-- **Actualizar desde la ventana:** descarga `releases/download/vX.Y.Z/SimpleMatrix-Setup.exe` con
-  WinHTTP a `%TEMP%\SimpleMatrix-Actualizar-X.Y.Z.exe` (sin navegador: no queda marcado como
-  descargado de internet, así que no aparece SmartScreen) y lo abre con
-  `/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /ACTUALIZAR`. Con `/ACTUALIZAR`, el
-  instalador vuelve a abrir la app al terminar (`[Run]` + `DesdeLaApp` en `simplematrix.iss`).
-  No se permite con el DAW abierto, porque tiene cargada la DLL del driver.
-- **Ícono del .exe:** `app/build.rs` dibuja el ícono (`app/src/icono.rs`, el mismo de la ventana)
-  en varios tamaños, arma el `.ico` y lo mete en `SimpleMatrix.exe` con `embed-resource`, junto
-  con los datos de versión. Sin esto, la barra de tareas y los accesos directos muestran el
-  ícono genérico de Windows.
-- **Segundo plano** (`app/src/bandeja.rs`): un hilo con una ventana invisible
-  (`SimpleMatrixBandeja`) pone el ícono junto al reloj y recibe sus clics.
-  - Al cerrar con "Mantener en segundo plano", la ventana **se minimiza y se quita de la barra
-    de tareas y de Alt+Tab** (`WS_EX_TOOLWINDOW` + `ITaskbarList::DeleteTab`), y dibuja una vez
-    por segundo. No se oculta con `SW_HIDE`: con la ventana oculta, eframe se queda esperando un
-    cuadro que Windows nunca dibuja y gasta un núcleo de la CPU.
-  - "Abrir al iniciar Windows" escribe `"...\SimpleMatrix.exe" --bandeja` en
-    `HKCU\...\CurrentVersion\Run`. Las demás opciones van en `HKCU\Software\Simple Matrix`
-    (son de este PC: no van en `config.toml` ni en lo que se exporta).
-  - Si se abre una segunda copia, le pide a la primera que muestre su ventana.
-  - Al recibir `WM_ENDSESSION` (Windows se apaga, o el instalador cierra la app) sale de inmediato.
-    El instalador lo usa para cerrar la copia en segundo plano antes de instalar o desinstalar.
-- **La ventana** (`app/src/tema.rs`, `app/src/vista.rs`):
-  - Tema oscuro y claro (sigue a Windows, o el que se elija en Opciones: valor `Tema` en
-    `HKCU\Software\Simple Matrix`). Fuentes Segoe UI, Segoe UI Semibold y Segoe UI Symbol, leídas
-    de `C:\Windows\Fonts` (si faltan, quedan las de egui).
-  - Fondo translúcido: acrílico (`DWMWA_SYSTEMBACKDROP_TYPE`) en Windows 11 22H2+, y
-    `SetWindowCompositionAttribute` con `ACCENT_ENABLE_BLURBEHIND` en Windows 10. Si falla, los
-    colores quedan sólidos.
-  - Sin la barra de título de Windows (`with_decorations(false)`): con el fondo translúcido de
-    Windows 10 se dibuja mal. La barra de arriba hace de barra de título (arrastrar, doble clic,
-    minimizar/maximizar/cerrar) y los bordes cambian el tamaño con `ViewportCommand::BeginResize`.
-  - Redibujo: 30 por segundo solo mientras los medidores se mueven; 150 ms con el DAW sonando en
-    silencio o un cambio sin guardar; 500 ms el resto del tiempo (además de cada movimiento del
-    mouse). Pocos tamaños de letra, porque cada uno ocupa memoria en el atlas de egui.
-- **Idiomas** (`common/src/idioma.rs`): inglés (principal) y español. Se usa el idioma de Windows
-  (`GetUserDefaultUILanguage`), salvo que se elija otro en Opciones (`Idioma` = `en`/`es` en
-  `HKCU\Software\Simple Matrix`; el driver lee lo mismo para sus avisos).
-  - Todo texto visible va con `tr!("English", "Español")`; con `{variables}`,
-    `tr!(fmt "Hello {n}", "Hola {n}")` (devuelve `String`).
-  - El instalador elige inglés o español según Windows e instala `README.txt` (inglés) y
-    `LEEME.txt` (español).
-- Configuración: `%APPDATA%\SimpleMatrix\config.toml`. Log: `%APPDATA%\SimpleMatrix\log.txt`.
-  - Si `config.toml` no se puede leer, el driver usa la predeterminada sin tocar el archivo
-    (así un driver viejo no rompe la configuración de una app nueva). La app lo renombra a
-    `config.toml.viejo` y avisa en la ventana.
-  - Exportar/importar usa el mismo formato. Al importar se mantienen la interfaz (si la del
-    archivo no está instalada) y el DAW elegido (`config::importar`).
-  - `common/tests/config-1.1.0.toml` es una configuración de la 1.1.0 que los tests cargan
-    siempre: no la cambies. Si una versión nueva cambia el formato, agrega otro archivo.
+- **ASIO mode:** the driver opens the interface's real ASIO driver and runs inside its callback:
+  interface samples reach the DAW with no extra buffers.
+- **Windows mode:** for interfaces without ASIO; an internal clock sets the pace (~20-30 ms extra).
+- **Apps:** Windows 10 2004+ per-process capture (`AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`),
+  including child processes (Chrome, Opera...).
+- Windows devices (shared-mode WASAPI) go through ring buffers with clock drift
+  correction (~10 ms).
+- The app and the driver talk through shared memory (`Local\SimpleMatrix_v1`):
+  meters, live volume/mute and "Apply in the DAW" (`kAsioResetRequest`).
+- **New version notice** (`app/src/actualizar.rs`): when the window opens it sends a WinHTTP `HEAD`
+  to `github.com/Buronn/simple-matrix/releases/latest` and reads the redirect
+  (`.../tag/vX.Y.Z`), with no API or JSON. Without internet it shows nothing.
+  `cargo test --release -p simple-matrix-app -- --ignored` tests the real check and download.
+- **Updating from the window:** downloads `releases/download/vX.Y.Z/SimpleMatrix-Setup.exe` with
+  WinHTTP to `%TEMP%\SimpleMatrix-Actualizar-X.Y.Z.exe` (no browser: it isn't marked as
+  downloaded from the internet, so SmartScreen doesn't show up) and runs it with
+  `/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /ACTUALIZAR`. With `/ACTUALIZAR`, the
+  installer reopens the app when it finishes (`[Run]` + `DesdeLaApp` in `simplematrix.iss`).
+  Not allowed while the DAW is open, because it has the driver DLL loaded.
+- **.exe icon:** `app/build.rs` draws the icon (`app/src/icono.rs`, the same as the window's)
+  in several sizes, builds the `.ico` and embeds it in `SimpleMatrix.exe` with `embed-resource`,
+  together with the version info. Without it, the taskbar and shortcuts show the generic
+  Windows icon.
+- **Background** (`app/src/bandeja.rs`): a thread with an invisible window
+  (`SimpleMatrixBandeja`) puts the icon next to the clock and receives its clicks.
+  - When closed with "Keep running in the background", the window **is minimized and removed from
+    the taskbar and Alt+Tab** (`WS_EX_TOOLWINDOW` + `ITaskbarList::DeleteTab`), and repaints once
+    per second. It isn't hidden with `SW_HIDE`: with the window hidden, eframe keeps waiting for a
+    frame Windows never paints and burns a whole CPU core.
+  - "Start with Windows" writes `"...\SimpleMatrix.exe" --bandeja` to
+    `HKCU\...\CurrentVersion\Run`. The other options go in `HKCU\Software\Simple Matrix`
+    (they belong to this PC: they're not in `config.toml` nor in exported settings).
+  - If a second copy is opened, it asks the first one to show its window.
+  - On `WM_ENDSESSION` (Windows shutting down, or the installer closing the app) it exits immediately.
+    The installer uses this to close the background copy before installing or uninstalling.
+- **The window** (`app/src/tema.rs`, `app/src/vista.rs`):
+  - Dark and light theme (follows Windows, or the one chosen in Options: `Tema` value in
+    `HKCU\Software\Simple Matrix`). Segoe UI, Segoe UI Semibold and Segoe UI Symbol fonts, read
+    from `C:\Windows\Fonts` (if missing, egui's fonts are used).
+  - Translucent background: acrylic (`DWMWA_SYSTEMBACKDROP_TYPE`) on Windows 11 22H2+, and
+    `SetWindowCompositionAttribute` with `ACCENT_ENABLE_BLURBEHIND` on Windows 10. If it fails,
+    colors stay solid.
+  - No Windows title bar (`with_decorations(false)`): with the Windows 10 translucent background
+    it renders badly. The top bar acts as the title bar (drag, double-click,
+    minimize/maximize/close) and the edges resize with `ViewportCommand::BeginResize`.
+  - Repaint: 30 per second only while the meters move; 150 ms while the DAW is playing silence or
+    there's an unsaved change; 500 ms the rest of the time (plus every mouse move).
+    Few font sizes, because each one takes memory in egui's atlas.
+- **Languages** (`common/src/idioma.rs`): English (main) and Spanish. The Windows language is used
+  (`GetUserDefaultUILanguage`), unless another one is chosen in Options (`Idioma` = `en`/`es` in
+  `HKCU\Software\Simple Matrix`; the driver reads the same value for its notices).
+  - Every visible text goes through `tr!("English", "Español")`; with `{variables}`,
+    `tr!(fmt "Hello {n}", "Hola {n}")` (returns a `String`).
+  - The installer picks English or Spanish from Windows and installs `README.txt` (English) and
+    `LEEME.txt` (Spanish).
+- Settings: `%APPDATA%\SimpleMatrix\config.toml`. Log: `%APPDATA%\SimpleMatrix\log.txt`.
+  - If `config.toml` can't be read, the driver uses the defaults without touching the file
+    (so an old driver doesn't break a new app's settings). The app renames it to
+    `config.toml.viejo` and shows a notice in the window.
+  - Export/import use the same format. On import, the interface (if the one in the file isn't
+    installed) and the chosen DAW are kept (`config::importar`).
+  - `common/tests/config-1.1.0.toml` is a 1.1.0 config that the tests always load:
+    don't change it. If a new version changes the format, add another file.

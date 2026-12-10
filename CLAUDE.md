@@ -5,7 +5,9 @@ Lo usan personas sin conocimientos técnicos (el autor y sus amigos), con REAPER
 
 ## Idioma
 
-- Todo el texto visible (ventana, LEEME.txt, README, mensajes de error, commits) va en
+- Lo de GitHub va en **inglés** por defecto, para llegar a más gente: `README.md`, commits, tags,
+  títulos de releases y el workflow (`.github/`). La versión en español va en `README.es.md`.
+- El texto en español (ventana, `LEEME.txt`, `README.es.md`, mensajes de error) va en
   **español neutro**: tuteo ("puedes", "elige"), nunca voseo ("podés", "elegí") ni modismos rioplatenses.
 - La ventana tiene que entenderse sin leer un manual: frases cortas y nombres de cosas reales
   ("Guitarra", "Discord"), no términos técnicos.
@@ -72,6 +74,6 @@ Lo usan personas sin conocimientos técnicos (el autor y sus amigos), con REAPER
 
 ## Documentación
 
-- Funciones nuevas para el usuario: actualizar `LEEME.txt` (lo que lee el usuario) y, si aplica, la
+- Funciones nuevas para el usuario: actualizar `README.txt` y `LEEME.txt` (lo que lee el usuario) y, si aplica, la
   sección "4. Así lo configuras en tu DAW" (`app/src/guia.rs`) con los pasos para REAPER y Studio One.
-- Detalles técnicos o de compilación: actualizar `README.md`.
+- Detalles técnicos o de compilación: actualizar `README.md` (inglés) y `README.es.md` (español) juntos.
