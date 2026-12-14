@@ -126,8 +126,10 @@ unsafe fn run(
     if mode == Mode::Loopback {
         flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
     }
+    // Salidas: 50 ms de capacidad para poder mantener 3 periodos llenos (ver `target`).
+    let duracion = if mode == Mode::Render { 500_000 } else { 200_000 };
     client
-        .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &fmt.Format, None)
+        .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, duracion, 0, &fmt.Format, None)
         .map_err(e)?;
     log(&format!("{mode:?} \"{name}\": abierto ({dch} canales, {sr} Hz)"));
 
@@ -138,7 +140,9 @@ unsafe fn run(
         let mut defp = 0i64;
         client.GetDevicePeriod(Some(&mut defp), None).map_err(e)?;
         let period = (defp as u64 * sr as u64 / 10_000_000) as u32;
-        let target = (period * 3 / 2).clamp(64, bufsz);
+        // 3 periodos: los dispositivos virtuales (VB-Cable) a veces leen dos periodos seguidos;
+        // con solo 1,5 faltaban 5 ms y Windows los rellenaba con silencio (cortes de ~5 ms).
+        let target = (period * 3).clamp(64, bufsz);
         let mut reader = Reader::new(ring.clone(), sr);
         let mut tmp = vec![0f32; bufsz as usize * rc];
         client.Start().map_err(e)?;
