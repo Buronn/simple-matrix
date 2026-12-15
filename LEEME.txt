@@ -93,6 +93,11 @@ Para mandar el audio del DAW a Discord, OBS, etc., instala VB-Cable
 una salida estéreo hacia "CABLE Input", y en Discord u OBS elige
 "CABLE Output" como micrófono.
 
+Cuando transmites la pantalla completa en Discord, tus amigos no te
+escuchan dos veces: Simple Matrix abre "CABLE Input" en modo exclusivo y
+la transmisión no lo capta. Mientras el DAW esté abierto, solo Simple
+Matrix puede sonar por "CABLE Input".
+
 SI ALGO NO SUENA
 ----------------
 Revisa el aviso en la parte de arriba de la ventana, o el archivo

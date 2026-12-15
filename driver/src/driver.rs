@@ -190,7 +190,10 @@ impl Engine {
         }
         for r in &self.rends {
             r.ring.clear();
-            self.workers.push(wasapi::spawn(Mode::Render, r.name.clone(), r.ring.clone(), self.sr));
+            // Cables virtuales (micrófono de Discord): modo exclusivo, para que no se te escuche
+            // dos veces al transmitir la pantalla completa.
+            let mode = if wasapi::es_cable_virtual(&r.name) { Mode::RenderExclusivo } else { Mode::Render };
+            self.workers.push(wasapi::spawn(mode, r.name.clone(), r.ring.clone(), self.sr));
         }
     }
 

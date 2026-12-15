@@ -92,6 +92,11 @@ vb-audio.com). Then, in "DAW output", add a stereo output to
 "CABLE Input", and in Discord or OBS choose "CABLE Output" as the
 microphone.
 
+When you share your full screen in Discord, your friends don't hear you
+twice: Simple Matrix opens "CABLE Input" in exclusive mode, so the stream
+doesn't pick it up. While the DAW is open, only Simple Matrix can play
+through "CABLE Input".
+
 IF SOMETHING DOESN'T PLAY
 -------------------------
 Check the notice at the top of the window, or the file

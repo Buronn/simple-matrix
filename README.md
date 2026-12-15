@@ -68,6 +68,10 @@ as a workflow artifact, without publishing a release.
   including child processes (Chrome, Opera...).
 - Windows devices (shared-mode WASAPI) go through ring buffers with clock drift
   correction (~10 ms).
+- Virtual cables (any output whose name contains "cable") are opened in exclusive mode
+  (24/16-bit PCM at the DAW rate), so they skip the Windows mixer and Discord's full-screen
+  share (process loopback that excludes Discord) can't pick them up again. If that fails (rate
+  differs from Windows, device in use, exclusive mode disabled), they fall back to shared mode.
 - The app and the driver talk through shared memory (`Local\SimpleMatrix_v1`):
   meters, live volume/mute and "Apply in the DAW" (`kAsioResetRequest`).
 - **New version notice** (`app/src/actualizar.rs`): when the window opens it sends a WinHTTP `HEAD`

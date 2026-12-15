@@ -66,6 +66,11 @@ como artefacto del workflow, sin publicar release.
   incluyendo los procesos hijos (Chrome, Opera...).
 - Los dispositivos de Windows (WASAPI compartido) van por buffers circulares con corrección
   de deriva de reloj (~10 ms).
+- Los cables virtuales (toda salida cuyo nombre contenga "cable") se abren en modo exclusivo
+  (PCM de 24/16 bits a la frecuencia del DAW): no pasan por el mezclador de Windows y la
+  transmisión de pantalla completa de Discord (captura de procesos que excluye a Discord) no los
+  vuelve a captar. Si falla (frecuencia distinta a la de Windows, dispositivo en uso, modo
+  exclusivo desactivado), se usa el modo compartido.
 - La app y el driver se comunican por memoria compartida (`Local\SimpleMatrix_v1`):
   medidores, volumen/mute en vivo y "Aplicar en el DAW" (`kAsioResetRequest`).
 - **Aviso de versión nueva** (`app/src/actualizar.rs`): al abrir la ventana se hace un `HEAD` con
